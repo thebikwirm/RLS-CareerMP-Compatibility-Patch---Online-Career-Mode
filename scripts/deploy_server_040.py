@@ -76,6 +76,19 @@ def prepare_rls(archive: Path, overlay: Path, tmpdir: Path) -> Path:
             patched.write(changes[name], arcname=name)
     if zip_entries(result) != existing | set(missing):
         raise RuntimeError("Patched RLS entry list differs from expected full source and approved additions")
+    # Fail before deployment if the complete archive lacks the compatibility
+    # hooks that the patched BeamMP client requires. CRC alone is insufficient.
+    required = {
+        "lua/ge/extensions/overhaul/ui/routes.lua": b"CareerMP040 coalesced UI route refresh",
+        "lua/ge/extensions/overhaul/events/fre/host.lua": b"CareerMP040 FRE lifetime guard",
+        "lua/ge/extensions/overhaul/world/levelProxy.lua": b"function M.careerMP040MapReady(",
+        "lua/ge/extensions/overhaul/career/saveSystem.lua": b"function M.careerMP040Save(",
+    }
+    with zipfile.ZipFile(result) as patched:
+        for name, marker in required.items():
+            if name not in changes or marker not in patched.read(name) or patched.read(name) != changes[name].read_bytes():
+                raise RuntimeError("Required RLS compatibility patch missing or stale: " + name)
+            print("PASS: full RLS archive contains " + name)
     return result
 
 
