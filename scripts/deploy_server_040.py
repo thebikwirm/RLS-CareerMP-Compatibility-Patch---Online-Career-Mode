@@ -12,12 +12,14 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import tempfile
 import zipfile
 
-RLS_NAME = "rls_career_overhaul_v2.8.0_beta.zip"
+RLS_NAME = "rls_career_overhaul_v2.8.1.zip"
+BASE_RLS = re.compile(r"^rls_career_overhaul_v\d.*\.zip$", re.I)
 SERVER_SUFFIXES = {".lua"}
 CLIENT_SUFFIXES = {".zip"}
 
@@ -45,7 +47,7 @@ def zip_entries(path: Path) -> set[str]:
         return {name for name in names if not name.endswith("/")}
 
 
-def prepare_rls(archive: Path, overlay: Path, tmpdir: Path) -> Path:
+def prepare_rls(archive: Path, overlay: Path, tmpdir: Path, manifest: dict, previously_installed: bool = False) -> Path:
     if not archive.is_file():
         raise RuntimeError(f"Full installed RLS ZIP missing: {archive}")
     if not overlay.is_dir():
@@ -53,7 +55,18 @@ def prepare_rls(archive: Path, overlay: Path, tmpdir: Path) -> Path:
     changes = {p.relative_to(overlay).as_posix(): p for p in overlay.rglob("*") if p.is_file()}
     if not changes:
         raise RuntimeError("RLS overlay is empty")
+    if manifest.get("rls_archive") != RLS_NAME or set(manifest.get("files", {})) != set(changes):
+        raise RuntimeError("RLS overlay manifest does not match the 2.8.1 build")
     existing = zip_entries(archive)
+    with zipfile.ZipFile(archive) as original:
+        for name, file in changes.items():
+            record = manifest["files"][name]
+            if digest(file) != record["patched_sha256"]:
+                raise RuntimeError("RLS overlay file failed manifest verification: " + name)
+            actual = hashlib.sha256(original.read(name)).hexdigest() if name in existing else None
+            if actual not in (record["original_sha256"], record["patched_sha256"]) and not previously_installed:
+                raise RuntimeError("RLS server source differs from pristine 2.8.1 build: " + name)
+
     missing = sorted(changes.keys() - existing)
     # New phone files are an intentional addition to the full RLS ZIP. Other
     # unknown overlay paths still indicate a mismatched archive/source.
@@ -121,7 +134,7 @@ def main() -> None:
             if item.is_symlink():
                 parser.error(f"Symlink input refused: {item}")
             if area == "Client":
-                if item.name.lower() == RLS_NAME.lower():
+                if BASE_RLS.fullmatch(item.name):
                     continue  # Slim RLS source must NEVER be installed.
                 zip_entries(item)
             relative = item.relative_to(source)
@@ -141,7 +154,33 @@ def main() -> None:
             target = server / "Resources" / "Client" / RLS_NAME
             if target.is_symlink():
                 parser.error("RLS target is a symlink")
-            files.append((prepare_rls(target, build / "RLS-OVERLAY-ONLY", scratch), target))
+            conflicting = [p for p in target.parent.iterdir()
+                           if p.is_file() and BASE_RLS.fullmatch(p.name)
+                           and p.name.lower() != RLS_NAME.lower()]
+            if conflicting:
+                raise RuntimeError("Move other base RLS ZIPs outside server Resources/Client: "
+                                   + ", ".join(p.name for p in conflicting))
+            if not target.is_file():
+                raise RuntimeError(f"Full installed RLS 2.8.1 ZIP missing: {target}")
+            overlay_manifest = json.loads((build / "rls-overlay-manifest.json").read_text(encoding="utf-8"))
+            # A known prior deployment may contain older versions of our own
+            # patches. Only accept that exception if its whole ZIP hash matches
+            # a successful deployment record in this version-specific build.
+            current_digest = digest(target)
+            previously_installed = False
+            for record_path in (build / "deployment-backups").glob("*/manifest.json"):
+                try:
+                    record = json.loads(record_path.read_text(encoding="utf-8"))
+                    if record.get("status") == "installed" and record.get("server") == str(server):
+                        previously_installed = any(
+                            item.get("destination") == str(target) and item.get("after_sha256") == current_digest
+                            for item in record.get("changes", []))
+                        if previously_installed:
+                            break
+                except (OSError, ValueError, TypeError):
+                    continue
+            files.append((prepare_rls(target, build / "RLS-OVERLAY-ONLY", scratch,
+                                      overlay_manifest, previously_installed), target))
         if len({str(dst).lower() for _, dst in files}) != len(files):
             parser.error("Duplicate destination paths")
 
