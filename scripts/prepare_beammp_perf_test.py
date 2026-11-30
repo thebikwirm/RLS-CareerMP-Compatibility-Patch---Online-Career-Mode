@@ -124,6 +124,7 @@ local pendingProxyMap
 local pendingProxyServer
 local pendingProxyElapsed = 0
 local pendingProxyPoll = 0
+local pendingProxyReason
 
 local function proxyLevelId(map)
     if type(map) ~= "string" then return nil end
@@ -157,6 +158,7 @@ local function loadLevel(map)''')
     end
     pendingProxyMap, pendingProxyServer = map, currentServer
     pendingProxyElapsed, pendingProxyPoll = 0, 0
+    pendingProxyReason = nil
     status = "WaitingForRLSMap"
     log("I", "CareerMP040", "Waiting for generated RLS mission: " .. map)
     UI.updateLoading("lPreparing RLS map from installed level...")
@@ -175,6 +177,10 @@ local function pollProxyMap(dt)
     pendingProxyPoll = 0
     local map = pendingProxyMap
     local ready, reason = proxyReady(proxyLevelId(map))
+    if not ready and tostring(reason) ~= pendingProxyReason then
+        pendingProxyReason = tostring(reason)
+        log("W", "CareerMP040", "RLS map waiting: " .. map .. "; " .. pendingProxyReason)
+    end
     if ready then
         pendingProxyMap, pendingProxyServer = nil, nil
         log("I", "CareerMP040", "RLS mission ready; loading " .. map)
@@ -294,7 +300,7 @@ def with_resources_ready_hook(built: Path) -> Path:
                    vehicle_path: vehicle.encode("utf-8")}
         if all(archive.read(n) == data for n, data in changes.items()):
             return built
-        target = built.with_name(built.stem + "-map-ready-v4.zip")
+        target = built.with_name(built.stem + "-map-ready-v5.zip")
         # Reuse our previous derived archive only if it is exactly the expected
         # upgrade of this build. Never overwrite an unrelated existing file.
         if target.exists():
