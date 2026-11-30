@@ -4,6 +4,7 @@ ZIP, and leaves the installed ZIP and server untouched. Requires Git and Python.
 """
 from __future__ import annotations
 import argparse
+import re
 import subprocess
 import tempfile
 import zipfile
@@ -109,6 +110,7 @@ def prepare(source: Path, out: Path) -> None:
 
 def patch_map_readiness(source: str) -> str:
     """Gate only RLS proxy missions, keep launcher heartbeats alive while waiting."""
+    source = source.replace("\r\n", "\n").replace("\r", "\n")
     if "-- CareerMP040 wait for RLS proxy mount" in source:
         return source
     def replace(old: str, new: str) -> None:
@@ -147,12 +149,12 @@ local function loadLevel(map)''')
             'if getMissionFilename() == map and (not proxyLevelId(map) or missionGroupPresent()) then -- reuse only a real mission')
     anchor = "-- VV============= OTHERS =============VV"
     replace(anchor, '''local function receiveMap(map)
-    if not isMpSession or not isGoingMpSession or not currentServer or status ~= "LoadingMap" then
+    local level = proxyLevelId(map)
+    if not level then loadLevel(map); return end
+    if not isGoingMpSession or not currentServer or status ~= "LoadingMap" then
         log("W", "CareerMP040", "Ignoring map packet outside map-request phase")
         return
     end
-    local level = proxyLevelId(map)
-    if not level then loadLevel(map); return end
     pendingProxyMap, pendingProxyServer = map, currentServer
     pendingProxyElapsed, pendingProxyPoll = 0, 0
     status = "WaitingForRLSMap"
@@ -162,7 +164,7 @@ end
 
 local function pollProxyMap(dt)
     if not pendingProxyMap then return end
-    if not isMpSession or not isGoingMpSession or currentServer ~= pendingProxyServer
+    if not isGoingMpSession or currentServer ~= pendingProxyServer
         or status ~= "WaitingForRLSMap" then
         pendingProxyMap, pendingProxyServer = nil, nil
         return
@@ -186,10 +188,28 @@ local function pollProxyMap(dt)
 end
 
 ''' + anchor)
-    replace("local function leaveServer(goBack)\n", "local function leaveServer(goBack)\n\tpendingProxyMap, pendingProxyServer = nil, nil\n")
-    replace("local function onUpdate(dt)\n", "local function onUpdate(dt)\n\tpollProxyMap(dt)\n")
-    replace("log('W', 'HandleNetwork', 'Received Map! '..params) loadLevel(params)",
-            "log('W', 'HandleNetwork', 'Received Map! '..params) receiveMap(params)")
+    # The pending request already belongs to one server object and one
+    # loading phase. Polling cancels it when either changes, so no dependency
+    # on the version-specific declaration or signature of leaveServer.
+    updates = list(re.finditer(
+        r"(?m)^([ \t]*)(?:local[ \t]+function[ \t]+onUpdate|onUpdate[ \t]*=[ \t]*function)"
+        r"[ \t]*\([ \t]*([A-Za-z_]\w*)[ \t]*(?:,[^\n)]*)?\)[ \t]*(?:--[^\n]*)?$",
+        source))
+    if len(updates) != 1:
+        raise RuntimeError(f"Unexpected MPCoreNetwork onUpdate signature (matches={len(updates)}): "
+                           + repr([line.strip() for line in source.splitlines()
+                                   if "onUpdate" in line][:8]))
+    update = updates[0]
+    source = source[:update.end()] + "\n" + update.group(1) + "\tpollProxyMap(" + update.group(2) + ")" + source[update.end():]
+    # The audited map packet dispatch invokes loadLevel(params) exactly once.
+    # Match just that call so spacing/comments on the handler do not matter.
+    calls = list(re.finditer(r"\bloadLevel[ \t]*\([ \t]*params[ \t]*\)", source))
+    if len(calls) != 1:
+        raise RuntimeError(f"Unexpected MPCoreNetwork map dispatch (matches={len(calls)}): "
+                           + repr([line.strip() for line in source.splitlines()
+                                   if "Received Map" in line or "loadLevel(" in line][:8]))
+    call = calls[0]
+    source = source[:call.start()] + "receiveMap(params)" + source[call.end():]
     return source
 
 def with_resources_ready_hook(built: Path) -> Path:
@@ -219,7 +239,7 @@ def with_resources_ready_hook(built: Path) -> Path:
         changes = {manager_path: source.encode("utf-8"), network_path: network.encode("utf-8")}
         if all(archive.read(n) == data for n, data in changes.items()):
             return built
-        target = built.with_name(built.stem + "-map-ready-v2.zip")
+        target = built.with_name(built.stem + "-map-ready-v3.zip")
         # Reuse our previous derived archive only if it is exactly the expected
         # upgrade of this build. Never overwrite an unrelated existing file.
         if target.exists():
