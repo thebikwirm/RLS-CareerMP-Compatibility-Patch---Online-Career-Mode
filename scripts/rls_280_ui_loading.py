@@ -133,7 +133,13 @@ local preparedLevels = {}""", "level proxy state")
 """, "level proxy removal")
     source = replace_once(source, """  status = {state = 'ready', files = #files}""", """  preparedLevels[recipe.definition.targetLevel] = true
   status = {state = 'ready', files = #files}""", "level proxy completion")
-    source = replace_once(source, """  status = {state = 'ready', files = #(saved.files or {})}""", """  preparedLevels[recipe.definition.targetLevel] = true
+    source = replace_once(source, """  status = {state = 'ready', files = #(saved.files or {})}""", """  -- A valid stamp and metadata alone are insufficient for a BeamMP mission.
+  -- Reject a damaged/incomplete cache and let the normal generation path rebuild it.
+  if not FS:fileExists(recipe.target .. 'main/items.level.json') then
+    log('W', logTag, 'Proxy cache missing mission objects; rebuilding ' .. recipe.target)
+    return false
+  end
+  preparedLevels[recipe.definition.targetLevel] = true
   status = {state = 'ready', files = #(saved.files or {})}""", "level proxy cache reuse")
     source = replace_once(source, """  recipes = loadRecipes()
   local pending, failed = {}, false""", """  recipes = loadRecipes()
