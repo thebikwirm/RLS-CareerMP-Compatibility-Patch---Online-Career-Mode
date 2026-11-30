@@ -4,15 +4,37 @@ Source-checked against the slim RLS 2.8 tree. Does not alter BeamMP's mod
 allowlist, session protocol, or persistent career data.
 """
 from __future__ import annotations
+import re
 
 ROUTES = "lua/ge/extensions/overhaul/ui/routes.lua"
 HOST = "lua/ge/extensions/overhaul/events/fre/host.lua"
 MARKER = "-- CareerMP040 coalesced UI route refresh"
 
 def replace_once(source: str, old: str, new: str, label: str) -> str:
-    if source.count(old) != 1:
-        raise RuntimeError(f"Unexpected RLS {label} source; review before patching.")
-    return source.replace(old, new, 1)
+    # The supplied ZIP may use CRLF or different horizontal whitespace
+    # from the checked-in slim tree. Match the same Lua statements, not
+    # their formatting; still require exactly one complete anchor.
+    source = source.replace("\\r\\n", "\\n").replace("\\r", "\\n")
+    if source.count(old) == 1:
+        return source.replace(old, new, 1)
+    lines = old.split("\\n")
+    pattern = r"\\n".join(
+        r"[ \\t]*" + re.sub(r"\\\\[ \\t]+", r"[ \\t]+", re.escape(line.strip()))
+        + (r"[ \\t]*" if line else "")
+        if line else "" for line in lines
+    )
+    matches = list(re.finditer(pattern, source))
+    if len(matches) != 1:
+        first = old.splitlines()[0].strip()
+        name = re.search(r"(?:local function |function )([\\w.]+)", first)
+        nearby = []
+        if name:
+            nearby = [line.strip() for line in source.splitlines()
+                      if name.group(1) in line][:6]
+        raise RuntimeError(f"Unexpected RLS {label} source (matches={len(matches)}); "
+                           f"expected {first!r}; related lines: {nearby!r}")
+    match = matches[0]
+    return source[:match.start()] + new + source[match.end():]
 
 def patch_routes(source: str) -> str:
     if MARKER in source:
