@@ -11,22 +11,19 @@ HOST = "lua/ge/extensions/overhaul/events/fre/host.lua"
 MARKER = "-- CareerMP040 coalesced UI route refresh"
 
 def replace_once(source: str, old: str, new: str, label: str) -> str:
-    # The supplied ZIP may use CRLF or different horizontal whitespace
-    # from the checked-in slim tree. Match the same Lua statements, not
-    # their formatting; still require exactly one complete anchor.
-    source = source.replace("\\r\\n", "\\n").replace("\\r", "\\n")
-    if source.count(old) == 1:
-        return source.replace(old, new, 1)
-    lines = old.split("\\n")
-    pattern = r"\\n".join(
-        r"[ \\t]*" + re.sub(r"\\\\[ \\t]+", r"[ \\t]+", re.escape(line.strip()))
-        + (r"[ \\t]*" if line else "")
-        if line else "" for line in lines
-    )
+    # Normalize archive line endings before matching; retain strict unique
+    # statement anchors. Only leading/trailing horizontal whitespace may vary.
+    source = source.replace("\r\n", "\n").replace("\r", "\n")
+    trailing_newline = old.endswith("\n")
+    lines = old.rstrip("\n").split("\n")
+    pattern = r"(?m)^" + r"\n".join(
+        r"[ \t]*" + re.escape(line.strip(" \t")) + r"[ \t]*"
+        for line in lines
+    ) + (r"\n" if trailing_newline else r"$")
     matches = list(re.finditer(pattern, source))
     if len(matches) != 1:
         first = old.splitlines()[0].strip()
-        name = re.search(r"(?:local function |function )([\\w.]+)", first)
+        name = re.search(r"(?:local function |function )([\w.]+)", first)
         nearby = []
         if name:
             nearby = [line.strip() for line in source.splitlines()
