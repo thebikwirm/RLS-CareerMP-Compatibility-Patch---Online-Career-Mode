@@ -107,6 +107,60 @@ def prepare(source: Path, out: Path) -> None:
     print(f"Original destination: {source.resolve()}")
     print("Back up the stock ZIP outside mods; launcher updates may overwrite the test ZIP.")
 
+def with_resources_ready_hook(built: Path) -> Path:
+    """Upgrade existing experimental builds without reapplying upstream PRs."""
+    import os
+    manager_path = "lua/ge/extensions/MPModManager.lua"
+    marker = 'extensions.hook("onCareerMP040ResourcesReady")'
+    anchor = "        MPCoreNetwork.requestMap()"
+    if not built.is_file():
+        raise RuntimeError("Build the performance test ZIP before installing.")
+    with zipfile.ZipFile(built) as archive:
+        if archive.testzip() is not None:
+            raise RuntimeError("Test ZIP failed CRC verification.")
+        source = archive.read(manager_path).decode("utf-8")
+        if marker in source:
+            return built
+        if ("stopDeferringModManagerState()" not in source or
+                "alreadyLoaded" not in source or source.count(anchor) != 1):
+            raise RuntimeError("Unexpected performance client layout; refusing hook injection.")
+        source = source.replace(anchor, '''        -- CareerMP040: all mod activation/deactivation is complete.
+        local ok, err = pcall(function()
+            extensions.hook("onCareerMP040ResourcesReady")
+        end)
+        if not ok then log('E', 'CareerMP040', 'Resources-ready hook failed: '..tostring(err)) end
+''' + anchor, 1)
+        target = built.with_name(built.stem + "-resources-ready.zip")
+        # Reuse our previous derived archive only if it is exactly the expected
+        # upgrade of this build. Never overwrite an unrelated existing file.
+        if target.exists():
+            with zipfile.ZipFile(target) as previous:
+                if (previous.namelist() == archive.namelist() and
+                    previous.testzip() is None and
+                    all(previous.read(n) == (source.encode("utf-8") if n == manager_path
+                                             else archive.read(n)) for n in archive.namelist())):
+                    return target
+            raise RuntimeError(f"Stale derived archive: {target}. Move it aside before installing.")
+        fd, temp_name = tempfile.mkstemp(prefix=".resources-ready-", suffix=".tmp", dir=built.parent)
+        os.close(fd)
+        temporary = Path(temp_name)
+        try:
+            with zipfile.ZipFile(temporary, "w") as output:
+                for entry in archive.infolist():
+                    output.writestr(entry, source.encode("utf-8") if entry.filename == manager_path
+                                    else archive.read(entry))
+            with zipfile.ZipFile(temporary) as check:
+                if check.testzip() is not None or check.read(manager_path) != source.encode("utf-8"):
+                    raise RuntimeError("Resources-ready ZIP verification failed.")
+            # Exclusive creation: do not overwrite an existing derived archive.
+            import shutil
+            with target.open("xb") as out, temporary.open("rb") as inp:
+                shutil.copyfileobj(inp, out)
+        finally:
+            temporary.unlink(missing_ok=True)
+    print(f"Prepared resource-ready client: {target}")
+    return target
+
 def install(source: Path, built: Path) -> None:
     """Install an already-built test ZIP, backing up the exact current client."""
     import hashlib
@@ -131,6 +185,7 @@ def install(source: Path, built: Path) -> None:
         with path.open("rb") as stream:
             return hashlib.file_digest(stream, "sha256").hexdigest()
 
+    built = with_resources_ready_hook(built)
     before = digest(source)
     expected = digest(built)
     if before == expected:
