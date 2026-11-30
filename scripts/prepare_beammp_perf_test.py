@@ -107,6 +107,76 @@ def prepare(source: Path, out: Path) -> None:
     print(f"Original destination: {source.resolve()}")
     print("Back up the stock ZIP outside mods; launcher updates may overwrite the test ZIP.")
 
+def install(source: Path, built: Path) -> None:
+    """Install an already-built test ZIP, backing up the exact current client."""
+    import hashlib
+    import os
+    import shutil
+    import csv
+
+    source = resolve_client_zip(source).resolve()
+    built = built.resolve()
+    if source == built or not built.is_file():
+        raise RuntimeError("The separate built test ZIP must exist before installation.")
+    if any(p.name.lower() == "mods" for p in built.parents):
+        raise RuntimeError("Keep the build and backups outside the game's mods folder.")
+    if os.name == "nt":
+        rows = subprocess.check_output(["tasklist", "/FO", "CSV", "/NH"],
+                                       text=True, errors="replace")
+        if any(row and row[0].lower().startswith("beamng") and
+               row[0].lower().endswith(".exe") for row in csv.reader(rows.splitlines())):
+            raise RuntimeError("Close BeamNG (and its launcher) before installing.")
+
+    def digest(path: Path) -> str:
+        with path.open("rb") as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest()
+
+    before = digest(source)
+    expected = digest(built)
+    if before == expected:
+        print(f"Already installed: {source}")
+        return
+    with zipfile.ZipFile(source) as stock, zipfile.ZipFile(built) as test:
+        if test.testzip() is not None:
+            raise RuntimeError("Built ZIP failed CRC verification.")
+        names = set(stock.namelist())
+        if (names != set(test.namelist()) or
+                len(names) != len(stock.namelist()) or
+                len(names) != len(test.namelist()) or not FILES <= names):
+            raise RuntimeError("Client archive entries differ from the build; rebuild against this client.")
+        for name in names - FILES:
+            if stock.read(name) != test.read(name):
+                raise RuntimeError(f"Stock version differs at {name}; rebuild before installation.")
+        manager = test.read("lua/ge/extensions/MPModManager.lua")
+        network = test.read("lua/ge/extensions/MPCoreNetwork.lua")
+        if (b"alreadyLoaded" not in manager or
+                b"startDeferringModManagerState" not in manager or
+                b"updateUiTimer >= 0.016" not in network):
+            raise RuntimeError("Test ZIP lacks the expected upstream performance changes.")
+    backup_root = built.parent / "backups"
+    backup_root.mkdir(parents=True, exist_ok=True)
+    backup = Path(tempfile.mkdtemp(prefix="stock-", dir=backup_root)) / source.name
+    shutil.copy2(source, backup)
+    if digest(backup) != before:
+        raise RuntimeError("Backup verification failed; installed client unchanged.")
+    print(f"Verified backup: {backup}", flush=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".beammp-perf-", suffix=".tmp", dir=source.parent)
+    os.close(fd)
+    tmp = Path(tmp_name)
+    try:
+        shutil.copyfile(built, tmp)
+        if digest(tmp) != expected or digest(source) != before:
+            raise RuntimeError("Archive changed during staging; installation cancelled.")
+        os.replace(tmp, source)
+        if digest(source) != expected:
+            raise RuntimeError(f"Installed file verification failed. Restore from {backup}")
+    finally:
+        tmp.unlink(missing_ok=True)
+    print(f"Installed verified test ZIP: {source}")
+    print(f"SHA-256: {expected}")
+    print("To restore, close BeamNG and copy the backup over the installed ZIP.")
+    print("Launch BeamMP with --no-download to retain the modified client.")
+
 def launcher_source(out: Path) -> None:
     if out.exists():
         raise RuntimeError("Launcher checkout already exists; not overwriting.")
@@ -129,12 +199,17 @@ def main() -> None:
                    help="Clone the optional upstream launcher experiment instead")
     p.add_argument("--launcher-dir", type=Path,
                    default=Path("built-beammp-perf/BeamMP-Launcher"))
+    p.add_argument("--install-existing", action="store_true",
+                   help="Back up and install an existing verified test ZIP")
     a = p.parse_args()
     if a.launcher_source:
         launcher_source(a.launcher_dir)
     else:
         try:
-            prepare(a.client_zip, a.output)
+            if a.install_existing:
+                install(a.client_zip, a.output)
+            else:
+                prepare(a.client_zip, a.output)
         except (RuntimeError, OSError, zipfile.BadZipFile) as exc:
             p.exit(1, f"ERROR: {exc}\n")
 
