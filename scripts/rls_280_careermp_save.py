@@ -106,8 +106,90 @@ def patch_save_api(entries: dict[str, bytes]) -> None:
 """, 1)
         entries[MODE] = mode.encode("utf-8")
 
+
+STORE = "lua/ge/extensions/overhaul/lib/save/store.lua"
+PURCHASE_SPAWN = "lua/ge/extensions/overhaul/career/market/vehicleShopping/spawn.lua"
+
+def patch_purchase_save_diagnostics(entries: dict[str, bytes]) -> None:
+    """Observe native settlement/async gates; do not release a transaction early."""
+    marker = "-- CareerMP040 purchase save diagnostics"
+    if STORE in entries:
+        source = entries[STORE].decode("utf-8-sig").replace("\r\n", "\n")
+        if marker not in source and "local active = {}" in source and source.rstrip().endswith("return M"):
+            summary = """-- CareerMP040 purchase save diagnostics
+function M.careerMP040HoldSummary()
+  local reasons = {}
+  for _, entry in pairs(active) do
+    reasons[#reasons + 1] = tostring(entry.reason) .. " (" .. tostring(entry.stage) .. ")"
+  end
+  table.sort(reasons)
+  return #reasons > 0 and table.concat(reasons, ", ") or "none"
+end
+
+return M"""
+            source = source.rstrip()[:-len("return M")] + summary + "\n"
+            entries[STORE] = source.encode("utf-8")
+        elif marker not in source:
+            print("NOTE: save hold diagnostics skipped; store layout differs")
+    source = entries[SAVE].decode("utf-8-sig").replace("\r\n", "\n")
+    anchor = "local function onUpdate(dt, dtSim)"
+    if marker not in source and source.count(anchor) == 1 and all(
+        word in source for word in ("local asyncSaveExtensions", "local queueSave", "local saveInProgress", "stoppedFor", "saveStore")):
+        # A single throttled log observes the real queue and in-flight async
+        # participants, including on a save which never reaches capture.
+        diagnostic = """-- CareerMP040 purchase save diagnostics
+local careerMP040LastSaveProbe = 0
+local function careerMP040ProbeSave()
+  if not (MPCoreNetwork and MPCoreNetwork.isMPSession and MPCoreNetwork.isMPSession()) then return end
+  if not queueSave and not saveInProgress then return end
+  local now = os.time()
+  if now - careerMP040LastSaveProbe < 10 then return end
+  careerMP040LastSaveProbe = now
+  local ok, err = pcall(function()
+    local owners = {}
+    for name in pairs(asyncSaveExtensions) do owners[#owners + 1] = tostring(name) end
+    table.sort(owners)
+    local holds = saveStore.careerMP040HoldSummary and saveStore.careerMP040HoldSummary()
+      or tostring(saveStore.isHeld())
+    local shop = overhaul_career_market_vehicleShopping
+    local purchasePending = shop and shop.isSettlementPending and shop.isSettlementPending()
+    log("I", "RLSCareerMP040", "Save state: queued=" .. tostring(queueSave)
+      .. " busy=" .. tostring(saveInProgress) .. " stationary_s=" .. tostring(stoppedFor)
+      .. " holds=" .. tostring(holds) .. " purchasePending=" .. tostring(purchasePending)
+      .. " async=" .. table.concat(owners, ",")
+      .. " route=" .. tostring(careerContext.currentUiRouteName()))
+  end)
+  if not ok then log("W", "RLSCareerMP040", "Save diagnostic unavailable: " .. tostring(err)) end
+end
+
+"""
+        source = source.replace(anchor, diagnostic + anchor + "\n  careerMP040ProbeSave()", 1)
+        entries[SAVE] = source.encode("utf-8")
+    elif marker not in source:
+        print("NOTE: save queue diagnostics skipped; saveSystem layout differs")
+    if PURCHASE_SPAWN in entries:
+        source = entries[PURCHASE_SPAWN].decode("utf-8-sig").replace("\r\n", "\n")
+        if marker not in source:
+            anchor = '    state.personalPurchaseAttempt = attempt\n'
+            release = '    attempt.saveHold.release()\n    state.personalPurchaseAttempt = nil\n'
+            callback = '    local inventoryId = overhaul_career_garage_inventory.addVehicle(vehId, nil, {'
+            if source.count(anchor) == 1 and source.count(callback) == 1 and source.count(release) == 2:
+                source = source.replace(anchor, anchor + '''    -- CareerMP040 purchase save diagnostics
+    log("I", "RLSCareerMP040", "Purchase settlement started; save held; token=" .. tostring(attempt.token))
+''', 1)
+                source = source.replace(callback, '''    log("I", "RLSCareerMP040", "Purchase spawn callback; vehicleId=" .. tostring(vehId))
+''' + callback, 1)
+                # Both cancellation and successful settlement release the
+                # native hold; the original rollback/payment logic is untouched.
+                source = source.replace(release, '''    log("I", "RLSCareerMP040", "Purchase settlement releasing save hold; token=" .. tostring(attempt.token))
+''' + release)
+                entries[PURCHASE_SPAWN] = source.encode("utf-8")
+            else:
+                print("NOTE: purchase settlement diagnostics skipped; spawn layout differs")
+
 def patch_pause_save(entries: dict[str, bytes]) -> None:
     patch_save_api(entries)
+    patch_purchase_save_diagnostics(entries)
     if PAUSE not in entries:
         raise RuntimeError("RLS pause menu extension missing")
     s = entries[PAUSE].decode("utf-8")
