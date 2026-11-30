@@ -212,6 +212,58 @@ end
     source = source[:call.start()] + "receiveMap(params)" + source[call.end():]
     return source
 
+def patch_vehicle_paints(source: str) -> str:
+    """Prevent non-finite paint values from overflowing the server JSON parser."""
+    source = source.replace("\r\n", "\n").replace("\r", "\n")
+    marker = "-- CareerMP040 finite network paint values"
+    if marker in source:
+        return source
+    anchor = "local function sendVehicleSpawn(gameVehicleID)"
+    if source.count(anchor) != 1:
+        raise RuntimeError("Unexpected MPVehicleGE spawn declaration")
+    # Correct only invalid numeric values. Preserve every finite paint field,
+    # including HDR color values, and do not edit the source mod or PC file.
+    helper = """-- CareerMP040 finite network paint values
+local function careerMP040FinitePaints(paints)
+  local corrected = 0
+  local function finite(value, default)
+    if type(value) == "number" and (value ~= value or value == math.huge or value == -math.huge) then
+      corrected = corrected + 1
+      return default
+    end
+    return value
+  end
+  local defaults = {metallic = 0, roughness = 0.5, clearcoat = 0, clearcoatRoughness = 0.5}
+  local result = deepcopy(paints)
+  for _, paint in pairs(result or {}) do
+    if type(paint) == "table" then
+      for field, default in pairs(defaults) do
+        paint[field] = finite(paint[field], default)
+      end
+      if type(paint.baseColor) == "table" then
+        for index, value in pairs(paint.baseColor) do
+          paint.baseColor[index] = finite(value, 1)
+        end
+      end
+    end
+  end
+  if corrected > 0 then
+    log("W", "CareerMP040", "Corrected " .. tostring(corrected) .. " non-finite network paint values")
+  end
+  return result
+end
+
+"""
+    source = source.replace(anchor, helper + anchor, 1)
+    old = "vehicleTable.vcf.paints = MPHelpers.getColorsFromVehObj(veh)"
+    if source.count(old) != 2:
+        raise RuntimeError("Unexpected MPVehicleGE spawn/edit paint extraction")
+    source = source.replace(old, "vehicleTable.vcf.paints = careerMP040FinitePaints(MPHelpers.getColorsFromVehObj(veh))")
+    old = "jsonEncode(paintData)"
+    if source.count(old) != 1:
+        raise RuntimeError("Unexpected MPVehicleGE paint update encoding")
+    return source.replace(old, "jsonEncode(careerMP040FinitePaints(paintData))", 1)
+
 def with_resources_ready_hook(built: Path) -> Path:
     """Upgrade existing experimental builds without reapplying upstream PRs."""
     import os
@@ -236,10 +288,13 @@ def with_resources_ready_hook(built: Path) -> Path:
         end)
         if not ok then log('E', 'CareerMP040', 'Resources-ready hook failed: '..tostring(err)) end
 ''' + anchor, 1)
-        changes = {manager_path: source.encode("utf-8"), network_path: network.encode("utf-8")}
+        vehicle_path = "lua/ge/extensions/MPVehicleGE.lua"
+        vehicle = patch_vehicle_paints(archive.read(vehicle_path).decode("utf-8"))
+        changes = {manager_path: source.encode("utf-8"), network_path: network.encode("utf-8"),
+                   vehicle_path: vehicle.encode("utf-8")}
         if all(archive.read(n) == data for n, data in changes.items()):
             return built
-        target = built.with_name(built.stem + "-map-ready-v3.zip")
+        target = built.with_name(built.stem + "-map-ready-v4.zip")
         # Reuse our previous derived archive only if it is exactly the expected
         # upgrade of this build. Never overwrite an unrelated existing file.
         if target.exists():
@@ -306,7 +361,7 @@ def install(source: Path, built: Path) -> None:
                 len(names) != len(stock.namelist()) or
                 len(names) != len(test.namelist()) or not FILES <= names):
             raise RuntimeError("Client archive entries differ from the build; rebuild against this client.")
-        for name in names - FILES:
+        for name in names - FILES - {"lua/ge/extensions/MPVehicleGE.lua"}:
             if stock.read(name) != test.read(name):
                 raise RuntimeError(f"Stock version differs at {name}; rebuild before installation.")
         manager = test.read("lua/ge/extensions/MPModManager.lua")
