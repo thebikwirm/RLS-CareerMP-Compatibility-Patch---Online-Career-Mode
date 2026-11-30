@@ -119,9 +119,43 @@ local missingLogged = false""", "FRE host state")
     # per-frame callback. Other lifecycle failures remain visible in logs.
     return source
 
+PROXY = "lua/ge/extensions/overhaul/world/levelProxy.lua"
+
+def patch_proxy(source: str) -> str:
+    if "-- CareerMP040 per-target readiness" in source:
+        return source
+    source = replace_once(source, "local generatedLevels = {}", """local generatedLevels = {}
+-- CareerMP040 per-target readiness: declared targets are not necessarily mounted yet.
+local preparedLevels = {}""", "level proxy state")
+    source = replace_once(source, """local function removeGeneratedLevel(recipe)
+""", """local function removeGeneratedLevel(recipe)
+  preparedLevels[recipe.definition.targetLevel] = nil
+""", "level proxy removal")
+    source = replace_once(source, """  status = {state = 'ready', files = #files}""", """  preparedLevels[recipe.definition.targetLevel] = true
+  status = {state = 'ready', files = #files}""", "level proxy completion")
+    source = replace_once(source, """  status = {state = 'ready', files = #(saved.files or {})}""", """  preparedLevels[recipe.definition.targetLevel] = true
+  status = {state = 'ready', files = #(saved.files or {})}""", "level proxy cache reuse")
+    source = replace_once(source, """  recipes = loadRecipes()
+  local pending, failed = {}, false""", """  recipes = loadRecipes()
+  preparedLevels = {}
+  local pending, failed = {}, false""", "level proxy generation")
+    source = replace_once(source, """M.getStatus = function() return status end""", """M.getStatus = function() return status end
+function M.careerMP040MapReady(level)
+  if type(level) ~= 'string' or not generatedLevels[level] then return false, 'unknown target' end
+  if job then return false, 'generating' end
+  if not preparedLevels[level] then return false, status.error or status.state end
+  local root = '/levels/' .. level .. '/'
+  if not FS:isMounted(MOUNT) or not FS:fileExists(root .. 'info.json')
+      or not FS:fileExists(root .. 'main/items.level.json') then
+    return false, 'generated mission files not mounted'
+  end
+  return true, 'ready'
+end""", "level proxy public API")
+    return source
+
 def patch_ui_loading(entries: dict[str, bytes]) -> None:
-    for path, patch in ((ROUTES, patch_routes), (HOST, patch_host)):
+    for path, patch in ((ROUTES, patch_routes), (HOST, patch_host), (PROXY, patch_proxy)):
         if path not in entries:
             raise RuntimeError("Missing required RLS source: " + path)
         entries[path] = patch(entries[path].decode("utf-8-sig")).encode("utf-8")
-    print("PASS: RLS route coalescing and FRE update guard")
+    print("PASS: RLS route coalescing, FRE guard and per-target map readiness")
