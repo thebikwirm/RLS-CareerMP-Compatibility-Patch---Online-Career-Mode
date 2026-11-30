@@ -18,58 +18,20 @@ def patch_routes(source: str) -> str:
     if MARKER in source:
         return source
     source = replace_once(source, "local enabled = false", """local enabled = false
-local entrySnapshot
 local pendingRefresh = false
 local refreshQuiet = 0
 local queuedEvents = 0
 
 -- CareerMP040 coalesced UI route refresh
--- Route declarations are acyclic manifest data, not runtime UI instances.
-local function sameValue(a, b)
-  if a == b then return true end
-  if type(a) ~= "table" or type(b) ~= "table" then return false end
-  for k, v in pairs(a) do
-    if not sameValue(v, b[k]) then return false end
-  end
-  for k in pairs(b) do
-    if a[k] == nil then return false end
-  end
-  return true
-end
-
 local function joining()
   return MPCoreNetwork and MPCoreNetwork.isGoingMPSession
     and MPCoreNetwork.isGoingMPSession()
 end""", "route state")
-    source = replace_once(source, """  rememberEntryNames(routes)
-  registered[ENTRY_SOURCE_ID] = true""", """  rememberEntryNames(routes)
-  entrySnapshot = deepcopy(routes)
-  registered[ENTRY_SOURCE_ID] = true""", "initial route registration")
     source = replace_once(source, """  declarations = nil
   local success = disable()""", """  declarations = nil
-  entrySnapshot = nil
   pendingRefresh = false
   queuedEvents = 0
   local success = disable()""", "route teardown")
-    source = replace_once(source, """  if callManager("registerModRoutes", ENTRY_SOURCE_ID, routes) then
-    rememberEntryNames(routes)
-    guihooks.trigger(OWNERS_EVENT, declarations.owners)
-    return true
-  end""", """  -- Even a real mod event need not replace an unchanged route tree.
-  -- Owner changes still notify consumers independently of route changes.
-  if entrySnapshot and sameValue(entrySnapshot, routes) then
-    if not previous or not sameValue(previous.owners, declarations.owners) then
-      guihooks.trigger(OWNERS_EVENT, declarations.owners)
-    end
-    return true
-  end
-  if callManager("registerModRoutes", ENTRY_SOURCE_ID, routes) then
-    rememberEntryNames(routes)
-    entrySnapshot = deepcopy(routes)
-    guihooks.trigger(OWNERS_EVENT, declarations.owners)
-    log("I", "RLSCareerMP040", "Registered changed RLS entry routes")
-    return true
-  end""", "route refresh")
     source = replace_once(source, """M.onModActivated = refreshDeclarations
 M.onModDeactivated = function(modData)
   if modIdentity.isOwnMod(modData) then return end
@@ -81,7 +43,15 @@ end""", """local function flushPending()
   queuedEvents = 0
   refreshQuiet = 0
   log("I", "RLSCareerMP040", "Flushing RLS route refresh for " .. tostring(count) .. " mod events")
-  return refreshDeclarations()
+  -- Re-register once even if declarations look identical: a mounted
+  -- component may have changed without a manifest change.
+  local ok, result = pcall(refreshDeclarations)
+  if not ok or result == false then
+    pendingRefresh = true
+    log("W", "RLSCareerMP040", "Route refresh failed; will retry after join: " .. tostring(result))
+    return false
+  end
+  return result
 end
 
 local function onModChange()
@@ -154,4 +124,4 @@ def patch_ui_loading(entries: dict[str, bytes]) -> None:
         if path not in entries:
             raise RuntimeError("Missing required RLS source: " + path)
         entries[path] = patch(entries[path].decode("utf-8-sig")).encode("utf-8")
-    print("PASS: RLS route coalescing/deduplication and FRE update guard")
+    print("PASS: RLS route coalescing and FRE update guard")
