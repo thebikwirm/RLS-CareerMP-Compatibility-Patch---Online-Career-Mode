@@ -22,7 +22,34 @@ LAUNCHER = "https://github.com/awagoner2019/BeamMP-Launcher.git"
 def git(root: Path, *args: str) -> bytes:
     return subprocess.check_output(["git", "-C", str(root), *args])
 
+def resolve_client_zip(source: Path) -> Path:
+    """Accept a ZIP or a directory; identify the client by its Lua entries."""
+    def is_client(path: Path) -> bool:
+        try:
+            with zipfile.ZipFile(path) as archive:
+                return FILES <= set(archive.namelist())
+        except (OSError, zipfile.BadZipFile):
+            return False
+
+    if source.is_file():
+        if not is_client(source):
+            raise RuntimeError(f"Not a BeamMP client ZIP: {source}")
+        return source
+    if not source.is_dir():
+        raise RuntimeError(f"Path does not exist: {source}")
+    matches = [p for p in source.rglob("*")
+               if p.is_file() and p.suffix.lower() == ".zip" and is_client(p)]
+    if not matches:
+        raise RuntimeError(f"No ZIP containing both BeamMP Lua modules found in {source}. "
+                           "Check the launcher installation or start BeamMP once.")
+    if len(matches) != 1:
+        raise RuntimeError("Multiple BeamMP client ZIPs found; specify the exact stock archive:\n"
+                           + "\n".join(str(p) for p in matches))
+    return matches[0]
+
 def prepare(source: Path, out: Path) -> None:
+    source = resolve_client_zip(source)
+    print(f"Detected BeamMP client: {source.resolve()}", flush=True)
     if source.resolve() == out.resolve() or out.exists():
         raise RuntimeError("Output must be a new ZIP; existing files are not overwritten.")
     with tempfile.TemporaryDirectory(prefix="beammp-perf-") as tmp:
@@ -75,7 +102,9 @@ def prepare(source: Path, out: Path) -> None:
             with out.open("xb") as target, staged.open("rb") as stream:
                 shutil.copyfileobj(stream, target)
     print(f"Test ZIP: {out.resolve()}")
-    print("No installed files were changed. Close the game before replacing BeamMP.zip.")
+    print("No installed files were changed. Close BeamNG before replacing the original archive.")
+    print(f"Install the generated ZIP under the EXACT original filename: {source.name}")
+    print(f"Original destination: {source.resolve()}")
     print("Back up the stock ZIP outside mods; launcher updates may overwrite the test ZIP.")
 
 def launcher_source(out: Path) -> None:
@@ -92,7 +121,8 @@ def launcher_source(out: Path) -> None:
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--client-zip", type=Path,
-                   default=Path(r"D:\beamng stuff\current\mods\BeamMP.zip"))
+                   default=Path(r"D:\beamng stuff\current\mods"),
+                   help="BeamMP client ZIP or folder to search recursively")
     p.add_argument("--output", type=Path,
                    default=Path("built-beammp-perf/BeamMP.zip"))
     p.add_argument("--launcher-source", action="store_true",
@@ -103,7 +133,10 @@ def main() -> None:
     if a.launcher_source:
         launcher_source(a.launcher_dir)
     else:
-        prepare(a.client_zip, a.output)
+        try:
+            prepare(a.client_zip, a.output)
+        except (RuntimeError, OSError, zipfile.BadZipFile) as exc:
+            p.exit(1, f"ERROR: {exc}\n")
 
 if __name__ == "__main__":
     main()
