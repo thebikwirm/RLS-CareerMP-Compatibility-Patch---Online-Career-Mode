@@ -84,9 +84,81 @@ M.getListing = function(id)
   return listing
 end""", 1)
 
+INSPECTION = "lua/ge/extensions/overhaul/career/market/inspectVehicle.lua"
+
+def patch_travel(source: str) -> str:
+    if "-- CareerMP040 wait for inspection spawn" in source:
+        return source
+    source = source.replace("\r\n", "\n")
+    # The ordinary RLS inspection job owns parking, routing, and cleanup.
+    # Do not hail a taxi until the selected inspection exists and has survived
+    # BeamMP's server acknowledgment. Never resurrect a server-rejected car.
+    anchor = re.compile(r"(?m)^([ \t]*)job\.sleep\(INSPECTION_SETTLE_S\)[ \t]*$")
+    matches = list(anchor.finditer(source))
+    if len(matches) != 1:
+        print("NOTE: RLS taxi settle callback differs; skipping optional taxi readiness guard")
+        return source
+    match = matches[0]
+    indent = match.group(1)
+    guard = """job.sleep(INSPECTION_SETTLE_S)
+-- CareerMP040 wait for inspection spawn
+if MPCoreNetwork and MPCoreNetwork.isMPSession and MPCoreNetwork.isMPSession() then
+  local ready = false
+  local stableId, stableTime
+  local elapsed = 0
+  while elapsed < 12 do
+    if not MPCoreNetwork.isMPSession() then return end
+    local inspection = overhaul_career_market_inspectVehicle
+    local info = inspection and inspection.getSpawnedVehicleInfo()
+    local id = info and tonumber(info.shopId) == tonumber(_shopId) and info.vehId
+    local tracked = id and MPVehicleGE and MPVehicleGE.getVehicleByGameID
+      and MPVehicleGE.getVehicleByGameID(id)
+    if id and getObjectByID(id) and tracked and tracked.isLocal and not tracked.isDeleted then
+      if stableId == id then
+        stableTime = (stableTime or 0) + 0.25
+      else
+        stableId, stableTime = id, 0
+      end
+      if stableTime >= 1 then ready = true; break end
+    else
+      stableId, stableTime = nil, 0
+    end
+    job.sleep(0.25)
+    elapsed = elapsed + 0.25
+  end
+  if not ready then
+    log("W", "RLSCareerMP040", "Taxi not hailed: inspection vehicle missing or not accepted by BeamMP; shopId=" .. tostring(_shopId))
+    guihooks.trigger("toastrMsg", {type = "warning", title = "Marketplace", msg = "Inspection vehicle unavailable. Check the server vehicle limit or try another listing."})
+    return
+  end
+  log("I", "RLSCareerMP040", "Inspection vehicle confirmed before taxi; shopId=" .. tostring(_shopId))
+end"""
+    return source[:match.start()] + "\n".join(indent + line for line in guard.splitlines()) + source[match.end():]
+
+def patch_inspection_diagnostics(source: str) -> str:
+    if "-- CareerMP040 inspection destruction diagnostics" in source:
+        return source
+    source = source.replace("\r\n", "\n")
+    # Do not retain stale route markers or change vehicle deletion semantics.
+    anchor = re.compile(r"(?m)^([ \t]*)if vehId == state\.testDriveVehInfo\.vehId then[ \t]*\n([ \t]*)resetInspectionData\(\)")
+    matches = list(anchor.finditer(source))
+    if len(matches) != 1:
+        print("NOTE: inspection destruction callback differs; skipping optional removal diagnostics")
+        return source
+    match = matches[0]
+    indent = match.group(2)
+    replacement = match.group(1) + "if vehId == state.testDriveVehInfo.vehId then\n" + "\n".join(indent + line for line in (
+        '-- CareerMP040 inspection destruction diagnostics',
+        'if MPCoreNetwork and MPCoreNetwork.isMPSession and MPCoreNetwork.isMPSession() then',
+        '  log("W", "RLSCareerMP040", "Inspection vehicle destroyed; clearing route; shopId="',
+        '    .. tostring(state.testDriveVehInfo.shopId) .. ", vehicleId=" .. tostring(vehId))',
+        'end',
+        'resetInspectionData()'))
+    return source[:match.start()] + replacement + source[match.end():]
+
 def patch_phone_marketplace(entries: dict[str, bytes]) -> None:
-    for path, patch in ((NEGOTIATION, patch_negotiation), (SHOPPING, patch_listing_diagnostics)):
+    for path, patch in ((NEGOTIATION, lambda source: patch_travel(patch_negotiation(source))), (SHOPPING, patch_listing_diagnostics), (INSPECTION, patch_inspection_diagnostics)):
         if path not in entries:
             raise RuntimeError("Missing RLS phone marketplace source: " + path)
         entries[path] = patch(entries[path].decode("utf-8-sig")).encode("utf-8")
-    print("PASS: phone marketplace negotiation result and diagnostics")
+    print("PASS: phone marketplace negotiation and inspection travel diagnostics")
