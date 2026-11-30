@@ -12,3 +12,4 @@ release/checksums-*.txt
 /build.bat
 /build.bat
 /.vs/slnx.sqlite
+/beammp_duplicate_mod_report.csv
