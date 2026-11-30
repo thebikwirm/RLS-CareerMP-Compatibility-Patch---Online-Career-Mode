@@ -30,7 +30,7 @@ VUE = """<template>
       <p>Save your current RLS career profile on this computer.</p>
       <BngButton @click="saveCareer">Save Career</BngButton>
       <p v-if="saveRequested" class="careermp-notice">
-        Save requested. Verify completion in the game log.
+        Save request sent. Wait for RLS to confirm completion.
       </p>
     </div>
 
@@ -54,7 +54,7 @@ function saveCareer() {
   saveRequested.value = false
   // The RLS game mode owns the active profile and save queue. Never send
   // arbitrary client money or save data to the multiplayer server.
-  api.engineLua('if overhaul_shell_gameMode and overhaul_shell_gameMode.isActive() then overhaul_shell_gameMode.save() else guihooks.trigger("toastrMsg", {type="warning", title="Career save", msg="RLS career is not active"}) end')
+  api.engineLua('if overhaul_career_saveSystem and overhaul_career_saveSystem.careerMP040Save then overhaul_career_saveSystem.careerMP040Save() else guihooks.trigger("toastrMsg", {type="warning", title="Career save", msg="RLS save API unavailable"}) end')
   saveRequested.value = true
 }
 </script>
