@@ -2,21 +2,31 @@
 setlocal
 cd /d "%~dp0"
 
-rem BeamNG 0.40 / RLS 2.8 beta + CareerMP experimental builder.
+rem BeamNG 0.40 / RLS 2.8.1 + CareerMP experimental builder.
 rem Server deployment backs up replaced files; installed BeamMP remains untouched.
-set "BUILDROOT=%~dp0built-040-experimental"
+set "BUILDROOT=%~dp0built-040-rls281"
 set "SERVER=D:\beamng_server"
-set "RLS=%~dp0Resources\Client\rls_career_overhaul_v2.8.0_beta.zip"
+set "RLS=%~dp0Resources\Client\rls_career_overhaul_v2.8.1.zip"
 set "CAREERMP=%~dp0Resources\Client\CareerMP.zip"
 set "SERVER_LUA=%~dp0Resources\Server\CareerMP\careerMP.lua"
 
 rem Prefer the committed Resources source tree; accept old root inputs as fallback.
-if not exist "%RLS%" if exist "%~dp0rls_career_overhaul_v2.8.0_beta.zip" set "RLS=%~dp0rls_career_overhaul_v2.8.0_beta.zip"
+if not exist "%RLS%" if exist "%~dp0rls_career_overhaul_v2.8.1.zip" set "RLS=%~dp0rls_career_overhaul_v2.8.1.zip"
 if not exist "%CAREERMP%" if exist "%~dp0CareerMP.zip" set "CAREERMP=%~dp0CareerMP.zip"
 if not exist "%SERVER_LUA%" if exist "%~dp0careerMP.lua" set "SERVER_LUA=%~dp0careerMP.lua"
 
 rem Also accept original inputs in the builds folder for convenience.
-if not exist "%RLS%" if exist "%BUILDROOT%\rls_career_overhaul_v2.8.0_beta.zip" set "RLS=%BUILDROOT%\rls_career_overhaul_v2.8.0_beta.zip"
+if not exist "%RLS%" if exist "%BUILDROOT%\rls_career_overhaul_v2.8.1.zip" set "RLS=%BUILDROOT%\rls_career_overhaul_v2.8.1.zip"
+
+rem Preserve a pristine version-specific source for repeat builds.
+rem If no explicit original is provided, snapshot the full server archive
+rem once. The Python builder rejects archives that already contain our patches.
+if not exist "%RLS%" set "RLS=%BUILDROOT%\original\rls_career_overhaul_v2.8.1.zip"
+if not exist "%RLS%" if exist "%SERVER%\Resources\Client\rls_career_overhaul_v2.8.1.zip" (
+  echo Preserving original RLS 2.8.1 server archive for future builds...
+  python -c "import pathlib,shutil,sys; src,dst=map(pathlib.Path,sys.argv[1:]); dst.parent.mkdir(parents=True,exist_ok=True); temp=dst.with_suffix('.tmp'); shutil.copy2(src,temp); temp.replace(dst)" "%SERVER%\Resources\Client\rls_career_overhaul_v2.8.1.zip" "%RLS%"
+  if errorlevel 1 goto :fail
+)
 if not exist "%CAREERMP%" if exist "%BUILDROOT%\CareerMP.zip" set "CAREERMP=%BUILDROOT%\CareerMP.zip"
 if not exist "%SERVER_LUA%" if exist "%BUILDROOT%\careerMP.lua" set "SERVER_LUA=%BUILDROOT%\careerMP.lua"
 rem Prefer a local mirror of the BeamMP server resources.
@@ -41,7 +51,7 @@ if not exist "%SERVER_LUA%" (
 )
 
 if not exist "%RLS%" (
-  echo Missing original RLS 2.8.0 beta ZIP:
+  echo Missing original RLS 2.8.1 ZIP:
   echo   %RLS%
   goto :fail
 )
@@ -65,8 +75,8 @@ echo This is a source-validated but NOT in-game-tested experimental build.
 echo Server deployment follows only if build succeeds.
 echo.
 
-rem The standalone RLS verifiers audit the separate upstream/rls_2.8.0_slim
-rem checkout, which may not match the actual ZIP under Resources/Client.
+rem The old reference tree is not the build input. Validate the actual
+rem original 2.8.1 ZIP rather than copying any old 2.8.0 Lua source.
 rem The build_release_040.py process strictly checks and patches the input
 rem RLS ZIP itself; a changed or unsupported guard will still fail safely.
 echo Validating the selected Resources input archives...
@@ -100,15 +110,15 @@ echo  EXPERIMENTAL 0.40 BUILD COMPLETE
 echo ==========================================
 echo.
 echo Outputs:
-echo   %BUILDROOT%\rls_2.8.0_careermp_040_PATCH_ONLY.zip
+echo   %BUILDROOT%\rls_2.8.1_careermp_040_PATCH_ONLY.zip
 echo   %BUILDROOT%\RLS-OVERLAY-ONLY\
 echo   %BUILDROOT%\Resources\Client\
 echo   %BUILDROOT%\Resources\Server\
-echo   %BUILDROOT%\careermp_040_rls280_EXPERIMENTAL.zip
+echo   %BUILDROOT%\careermp_040_rls281_EXPERIMENTAL.zip
 echo   %BUILDROOT%\careerMP_040_EXPERIMENTAL.lua
 echo.
 echo IMPORTANT: RLS PATCH_ONLY is NOT a complete RLS mod.
-echo Deployment patches the existing FULL server RLS ZIP after preflight.
+echo Deployment patches the existing FULL server RLS 2.8.1 ZIP after preflight.
 echo Back up your BeamNG and server saves before any testing.
 echo Server resources installed; backups and manifest saved in %BUILDROOT%\deployment-backups.
 echo.
