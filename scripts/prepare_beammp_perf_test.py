@@ -364,6 +364,10 @@ def install(source: Path, built: Path) -> None:
         for name in names - FILES - {"lua/ge/extensions/MPVehicleGE.lua"}:
             if stock.read(name) != test.read(name):
                 raise RuntimeError(f"Stock version differs at {name}; rebuild before installation.")
+        vehicle_path = "lua/ge/extensions/MPVehicleGE.lua"
+        expected_vehicle = patch_vehicle_paints(stock.read(vehicle_path).decode("utf-8")).encode("utf-8")
+        if test.read(vehicle_path) != expected_vehicle:
+            raise RuntimeError("Installed MPVehicleGE version differs from the reviewed paint patch; rebuild against this client.")
         manager = test.read("lua/ge/extensions/MPModManager.lua")
         network = test.read("lua/ge/extensions/MPCoreNetwork.lua")
         if (b"alreadyLoaded" not in manager or
