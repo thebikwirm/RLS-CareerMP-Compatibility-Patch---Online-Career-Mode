@@ -16,7 +16,7 @@ if not exist "%~dp0scripts\split_rls_west_coast_map.py" (
   echo ERROR: Map export Python script not found.
   goto :fail
 )
-if not exist "%SERVER%\Resources\Client\rls_career_overhaul_v2.8.0_beta.zip" (
+if not exist "%SERVER%\Resources\Client\rls_career_overhaul_v2.8.1.zip" (
   echo ERROR: Full server RLS ZIP missing.
   goto :fail
 )
