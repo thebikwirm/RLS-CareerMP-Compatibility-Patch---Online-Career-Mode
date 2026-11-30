@@ -107,6 +107,91 @@ def prepare(source: Path, out: Path) -> None:
     print(f"Original destination: {source.resolve()}")
     print("Back up the stock ZIP outside mods; launcher updates may overwrite the test ZIP.")
 
+def patch_map_readiness(source: str) -> str:
+    """Gate only RLS proxy missions, keep launcher heartbeats alive while waiting."""
+    if "-- CareerMP040 wait for RLS proxy mount" in source:
+        return source
+    def replace(old: str, new: str) -> None:
+        nonlocal source
+        if source.count(old) != 1:
+            raise RuntimeError("Unexpected MPCoreNetwork map-load anchor: " + old[:100])
+        source = source.replace(old, new, 1)
+
+    replace('local function loadLevel(map)', '''-- CareerMP040 wait for RLS proxy mount
+local pendingProxyMap
+local pendingProxyServer
+local pendingProxyElapsed = 0
+local pendingProxyPoll = 0
+
+local function proxyLevelId(map)
+    if type(map) ~= "string" then return nil end
+    return map:match("^/?levels/(rls_[%w_%-]+)/info%.json$")
+end
+
+local function missionGroupPresent()
+    return scenetree and scenetree.findObject and scenetree.findObject("MissionGroup") ~= nil
+end
+
+local function proxyReady(level)
+    local proxy = overhaul_world_levelProxy
+    if not proxy or type(proxy.careerMP040MapReady) ~= "function" then
+        return false, "waiting for patched RLS level proxy"
+    end
+    local ok, ready, reason = pcall(proxy.careerMP040MapReady, level)
+    if not ok then return false, tostring(ready) end
+    return ready == true, reason
+end
+
+local function loadLevel(map)''')
+    replace('if getMissionFilename() == map then --or string.match(getMissionFilename(), parsedMapName) then',
+            'if getMissionFilename() == map and (not proxyLevelId(map) or missionGroupPresent()) then -- reuse only a real mission')
+    anchor = "-- VV============= OTHERS =============VV"
+    replace(anchor, '''local function receiveMap(map)
+    if not isMpSession or not isGoingMpSession or not currentServer or status ~= "LoadingMap" then
+        log("W", "CareerMP040", "Ignoring map packet outside map-request phase")
+        return
+    end
+    local level = proxyLevelId(map)
+    if not level then loadLevel(map); return end
+    pendingProxyMap, pendingProxyServer = map, currentServer
+    pendingProxyElapsed, pendingProxyPoll = 0, 0
+    status = "WaitingForRLSMap"
+    log("I", "CareerMP040", "Waiting for generated RLS mission: " .. map)
+    UI.updateLoading("lPreparing RLS map from installed level...")
+end
+
+local function pollProxyMap(dt)
+    if not pendingProxyMap then return end
+    if not isMpSession or not isGoingMpSession or currentServer ~= pendingProxyServer
+        or status ~= "WaitingForRLSMap" then
+        pendingProxyMap, pendingProxyServer = nil, nil
+        return
+    end
+    pendingProxyElapsed = pendingProxyElapsed + math.max(0, tonumber(dt) or 0)
+    pendingProxyPoll = pendingProxyPoll + math.max(0, tonumber(dt) or 0)
+    if pendingProxyPoll < 0.2 then return end
+    pendingProxyPoll = 0
+    local map = pendingProxyMap
+    local ready, reason = proxyReady(proxyLevelId(map))
+    if ready then
+        pendingProxyMap, pendingProxyServer = nil, nil
+        log("I", "CareerMP040", "RLS mission ready; loading " .. map)
+        loadLevel(map)
+    elseif pendingProxyElapsed >= 120 then
+        pendingProxyMap, pendingProxyServer = nil, nil
+        log("E", "CareerMP040", "RLS map readiness timed out: " .. map .. "; " .. tostring(reason))
+        M.leaveServer(false)
+        UI.updateLoading("lRLS map preparation failed. See beamng.log.")
+    end
+end
+
+''' + anchor)
+    replace("local function leaveServer(goBack)\n", "local function leaveServer(goBack)\n\tpendingProxyMap, pendingProxyServer = nil, nil\n")
+    replace("local function onUpdate(dt)\n", "local function onUpdate(dt)\n\tpollProxyMap(dt)\n")
+    replace("log('W', 'HandleNetwork', 'Received Map! '..params) loadLevel(params)",
+            "log('W', 'HandleNetwork', 'Received Map! '..params) receiveMap(params)")
+    return source
+
 def with_resources_ready_hook(built: Path) -> Path:
     """Upgrade existing experimental builds without reapplying upstream PRs."""
     import os
@@ -119,26 +204,29 @@ def with_resources_ready_hook(built: Path) -> Path:
         if archive.testzip() is not None:
             raise RuntimeError("Test ZIP failed CRC verification.")
         source = archive.read(manager_path).decode("utf-8")
-        if marker in source:
-            return built
+        network_path = "lua/ge/extensions/MPCoreNetwork.lua"
+        network = patch_map_readiness(archive.read(network_path).decode("utf-8"))
         if ("stopDeferringModManagerState()" not in source or
                 "alreadyLoaded" not in source or source.count(anchor) != 1):
             raise RuntimeError("Unexpected performance client layout; refusing hook injection.")
-        source = source.replace(anchor, '''        -- CareerMP040: all mod activation/deactivation is complete.
+        if marker not in source:
+            source = source.replace(anchor, '''        -- CareerMP040: all mod activation/deactivation is complete.
         local ok, err = pcall(function()
             extensions.hook("onCareerMP040ResourcesReady")
         end)
         if not ok then log('E', 'CareerMP040', 'Resources-ready hook failed: '..tostring(err)) end
 ''' + anchor, 1)
-        target = built.with_name(built.stem + "-resources-ready.zip")
+        changes = {manager_path: source.encode("utf-8"), network_path: network.encode("utf-8")}
+        if all(archive.read(n) == data for n, data in changes.items()):
+            return built
+        target = built.with_name(built.stem + "-map-ready-v2.zip")
         # Reuse our previous derived archive only if it is exactly the expected
         # upgrade of this build. Never overwrite an unrelated existing file.
         if target.exists():
             with zipfile.ZipFile(target) as previous:
                 if (previous.namelist() == archive.namelist() and
                     previous.testzip() is None and
-                    all(previous.read(n) == (source.encode("utf-8") if n == manager_path
-                                             else archive.read(n)) for n in archive.namelist())):
+                    all(previous.read(n) == changes.get(n, archive.read(n)) for n in archive.namelist())):
                     return target
             raise RuntimeError(f"Stale derived archive: {target}. Move it aside before installing.")
         fd, temp_name = tempfile.mkstemp(prefix=".resources-ready-", suffix=".tmp", dir=built.parent)
@@ -147,10 +235,9 @@ def with_resources_ready_hook(built: Path) -> Path:
         try:
             with zipfile.ZipFile(temporary, "w") as output:
                 for entry in archive.infolist():
-                    output.writestr(entry, source.encode("utf-8") if entry.filename == manager_path
-                                    else archive.read(entry))
+                    output.writestr(entry, changes.get(entry.filename, archive.read(entry)))
             with zipfile.ZipFile(temporary) as check:
-                if check.testzip() is not None or check.read(manager_path) != source.encode("utf-8"):
+                if check.testzip() is not None or any(check.read(n) != data for n, data in changes.items()):
                     raise RuntimeError("Resources-ready ZIP verification failed.")
             # Exclusive creation: do not overwrite an existing derived archive.
             import shutil
