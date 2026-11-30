@@ -141,42 +141,43 @@ local missingLogged = false""", "FRE host state")
 PROXY = "lua/ge/extensions/overhaul/world/levelProxy.lua"
 
 def patch_proxy(source: str) -> str:
-    if "-- CareerMP040 per-target readiness" in source:
+    """Use stable exported proxy methods, not version-specific generation internals."""
+    source = source.replace("\r\n", "\n").replace("\r", "\n")
+    if "function M.careerMP040MapReady(" in source:
         return source
-    source = replace_once(source, "local generatedLevels = {}", """local generatedLevels = {}
--- CareerMP040 per-target readiness: declared targets are not necessarily mounted yet.
-local preparedLevels = {}""", "level proxy state")
-    source = replace_once(source, """local function removeGeneratedLevel(recipe)
-""", """local function removeGeneratedLevel(recipe)
-  preparedLevels[recipe.definition.targetLevel] = nil
-""", "level proxy removal")
-    source = replace_once(source, """  status = {state = 'ready', files = #files}""", """  preparedLevels[recipe.definition.targetLevel] = true
-  status = {state = 'ready', files = #files}""", "level proxy completion")
-    source = replace_once(source, """  status = {state = 'ready', files = #(saved.files or {})}""", """  -- A valid stamp and metadata alone are insufficient for a BeamMP mission.
-  -- Reject a damaged/incomplete cache and let the normal generation path rebuild it.
-  if not FS:fileExists(recipe.target .. 'main/items.level.json') then
-    log('W', logTag, 'Proxy cache missing mission objects; rebuilding ' .. recipe.target)
-    return false
-  end
-  preparedLevels[recipe.definition.targetLevel] = true
-  status = {state = 'ready', files = #(saved.files or {})}""", "level proxy cache reuse")
-    source = replace_once(source, """  recipes = loadRecipes()
-  local pending, failed = {}, false""", """  recipes = loadRecipes()
-  preparedLevels = {}
-  local pending, failed = {}, false""", "level proxy generation")
-    source = replace_once(source, """M.getStatus = function() return status end""", """M.getStatus = function() return status end
+    # RLS releases reorganize the generator and its cleanup helpers. Both
+    # the completion status and generated level files must agree before
+    # BeamMP can start loading. Never treat info.json alone as readiness.
+    if not re.search(r"(?m)^\s*(?:function\s+M\.getStatus\s*\(|M\.getStatus\s*=)", source):
+        raise RuntimeError("RLS levelProxy has no public getStatus API; review this release.")
+    if not re.search(r"(?m)^\s*(?:function\s+M\.getGeneratedLevels\s*\(|M\.getGeneratedLevels\s*=)", source):
+        raise RuntimeError("RLS levelProxy has no public getGeneratedLevels API; review this release.")
+    api = """-- CareerMP040 public proxy readiness adapter
 function M.careerMP040MapReady(level)
-  if type(level) ~= 'string' or not generatedLevels[level] then return false, 'unknown target' end
-  if job then return false, 'generating' end
-  if not preparedLevels[level] then return false, status.error or status.state end
+  if type(level) ~= 'string' or not level:match('^[%w_%-]+$') then
+    return false, 'invalid target'
+  end
+  local current = M.getStatus()
+  if type(current) ~= 'table' or current.state ~= 'ready' then
+    return false, type(current) == 'table' and (current.error or current.state) or 'unknown status'
+  end
+  local targets = M.getGeneratedLevels()
+  if type(targets) ~= 'table' or not targets[level] then return false, 'unknown target' end
   local root = '/levels/' .. level .. '/'
-  if not FS:isMounted(MOUNT) or not FS:fileExists(root .. 'info.json')
-      or not FS:fileExists(root .. 'main/items.level.json') then
+  if not FS:fileExists(root .. 'info.json') or not FS:fileExists(root .. 'main/items.level.json') then
     return false, 'generated mission files not mounted'
   end
   return true, 'ready'
-end""", "level proxy public API")
-    return source
+end
+
+return M"""
+    # In the audited source, status can become ready for one target while
+    # a multi-target job is still running. Guard the job when this release
+    # exposes that exact module-local variable; no private cleanup hooks.
+    if re.search(r"(?m)^local job(?:\s*=\s*nil)?[ \t]*$", source):
+        api = api.replace("  local current = M.getStatus()",
+                          "  if job then return false, 'generating' end\n  local current = M.getStatus()", 1)
+    return replace_once(source, "return M", api, "level proxy public API")
 
 def patch_ui_loading(entries: dict[str, bytes]) -> None:
     for path, patch in ((ROUTES, patch_routes), (HOST, patch_host), (PROXY, patch_proxy)):
