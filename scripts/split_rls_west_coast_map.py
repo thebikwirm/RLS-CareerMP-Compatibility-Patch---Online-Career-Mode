@@ -15,7 +15,7 @@ import zipfile
 
 LEVEL = "levels/rls_west_coast/"
 INFO = LEVEL + "info.json"
-RLS_NAME = "rls_career_overhaul_v2.8.0_beta.zip"
+RLS_NAME = "rls_career_overhaul_v2.8.1.zip"
 MAP_NAME = "rls_west_coast_info.zip"
 OLD_MAP_NAME = "rls_west_coast.zip"
 
