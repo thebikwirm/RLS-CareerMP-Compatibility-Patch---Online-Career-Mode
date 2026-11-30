@@ -1,3 +1,7 @@
+<!-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul ; additional permission: licenses/RLS-BeamNG-Permission.txt
+     Copyright (C) RLS Modding
+     SPDX-License-Identifier: AGPL-3.0-only -->
+
 <template>
   <div class="journal" v-bng-on-ui-nav:tab_l.asMouse="previousMap" v-bng-on-ui-nav:tab_r.asMouse="nextMap">
     <div v-if="loading" class="center-state">
@@ -115,7 +119,7 @@
         </article>
       </div>
       <div v-else class="empty-album">
-        <span class="empty-frame">Completed</span>
+        <TravelJournalScenePlaceholder class="empty-frame" :status="selectedLocation.status" />
         <p v-if="selectedLocation.status === 'completed'">Your journal copy is empty. Completion and rewards are preserved.</p>
         <p v-else>Take a photograph during this location’s Photo Mode scene to complete it.</p>
       </div>
@@ -140,14 +144,12 @@
         <button v-for="(location, index) in selectedMap.locations" :key="location.id" class="location-card" :style="{ '--tilt': `${(index % 2 ? 1 : -1) * (0.35 + index * 0.08)}deg` }" @click="openAlbum(location)">
           <span class="card-photo">
             <img v-if="cardImage(selectedMap, location)" :src="cardImage(selectedMap, location)" :alt="`${location.name} journal cover`" />
-            <span v-else class="completed-placeholder" :class="{ undiscovered: location.status === 'notFound' }">
-              <template v-if="location.status === 'completed'"><b>✓</b><span>Memory preserved</span></template>
-            </span>
+            <TravelJournalScenePlaceholder v-else class="card-placeholder" :status="location.status" />
           </span>
           <span class="card-copy">
             <span class="card-number">No. {{ String(index + 1).padStart(2, '0') }}</span>
             <strong>{{ location.name }}</strong>
-            <span>{{ statusLabel(location.status) }}, {{ location.photoCount }} photo{{ location.photoCount === 1 ? '' : 's' }}</span>
+            <span class="card-summary" :class="{ hint: location.status === 'notFound' }">{{ cardSummary(location) }}</span>
           </span>
           <span class="card-mark" :class="location.status">{{ location.status === 'completed' ? '✓' : location.status === 'discovered' ? 'FOUND' : '?' }}</span>
         </button>
@@ -191,6 +193,7 @@ import { vBngScopedNav, vBngOnUiNav } from '@/common/directives'
 import { vBcModalFocus } from '../../components/businessComputer/bcModalNav.js'
 import { usePhoneAppLayers, usePhoneAppFocus } from './controllerLayers.js'
 import { reportUiFailure } from "../../utils/safeLua"
+import TravelJournalScenePlaceholder from "../../components/TravelJournalScenePlaceholder.vue"
 
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { lua } from '@/bridge'
@@ -347,6 +350,13 @@ function statusLabel(status) {
   if (status === 'completed') return 'Completed'
   if (status === 'discovered') return 'Discovered'
   return 'Not found'
+}
+
+// the card's one line under the name: where to look until found, then what is left to do
+function cardSummary(location) {
+  if (location.status === 'notFound') return location.description || 'Not found yet'
+  if (location.status === 'discovered') return 'Found. Take a photo here to complete it.'
+  return `${location.photoCount} photo${location.photoCount === 1 ? '' : 's'} in the album`
 }
 
 function formatDate(timestamp) {
@@ -676,14 +686,12 @@ button { font: inherit; }
 }
 
 .card-photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.completed-placeholder { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; color: $green; background: repeating-linear-gradient(45deg, #e3dbc9, #e3dbc9 7px, #ece5d6 7px, #ece5d6 14px); }
-.completed-placeholder.undiscovered { background: #aaa7a1; }
-.completed-placeholder b { font: 700 1.5rem Arial, sans-serif; }
-.completed-placeholder span { font-size: 0.55rem; }
+.card-placeholder { font-size: 0.5rem; }
 
 .card-copy { min-width: 0; display: flex; flex-direction: column; gap: 0.18rem; }
 .card-copy strong { font-size: 0.94rem; line-height: 1.05; }
-.card-copy > span:last-child { color: $muted; font: 0.62rem Arial, sans-serif; }
+.card-summary { color: #5f5249; font: 0.64rem/1.3 Arial, sans-serif; }
+.card-summary.hint { font-family: Georgia, 'Times New Roman', serif; font-style: italic; }
 .card-number { color: $rose; font: 700 0.56rem Arial, sans-serif; letter-spacing: 0.08em; }
 
 .card-mark {
@@ -756,7 +764,7 @@ button { font: inherit; }
 
 .empty-album { min-height: 9rem; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; color: $muted; }
 .empty-album p { max-width: 16rem; font-size: 0.68rem; line-height: 1.35; }
-.empty-frame { width: 6rem; height: 4rem; border: 0.35rem solid white; display: flex; align-items: center; justify-content: center; color: $green; background: #ded4c3; box-shadow: 0 3px 7px rgba(45, 32, 23, 0.18); transform: rotate(-2deg); }
+.empty-frame { width: 6rem; height: 4rem; border: 0.35rem solid white; font-size: 0.5rem; box-shadow: 0 3px 7px rgba(45, 32, 23, 0.18); transform: rotate(-2deg); }
 
 .paper-heading { text-align: center; padding: 0.75rem 0.4rem; }
 .review-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0.65rem; }

@@ -1,3 +1,7 @@
+<!-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul ; additional permission: licenses/RLS-BeamNG-Permission.txt
+     Copyright (C) RLS Modding
+     SPDX-License-Identifier: AGPL-3.0-only -->
+
 <template><!-- Shared Broker screen styles load with the first work view. --></template>
 
 <script>
@@ -264,8 +268,6 @@ export default {}
 }
 .reserve-note[data-broker-scope] { display: inline-flex; align-items: center; gap: 0.5em; min-width: 0; color: var(--muted); font-size: 0.88em; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums;
 }
-.reserve-note i[data-broker-scope] { width: 0.22em; height: 0.22em; border-radius: 50%; background: var(--faint);
-}
 .reserve-pay[data-broker-scope] { margin-left: auto; color: var(--money); font-weight: 800; font-variant-numeric: tabular-nums;
 }
 .detail-actions .count button[data-broker-scope] { flex: 0 0 auto;
@@ -434,7 +436,7 @@ export default {}
 }
 .filter-actions[data-broker-scope] { display: flex; gap: 0.5em; margin-top: 0.5em;
 }
-.filter-actions .primary[data-broker-scope] { flex: 1;
+.filter-actions .primary[data-broker-scope] { flex: 1; font-variant-numeric: tabular-nums;
 }
 .picker-field[data-broker-scope] { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 0.6em; width: 100%; text-align: left; padding: 0.7em 0.8em 0.6em; border-radius: 0.45em; background: var(--panel); font-weight: 400;
 }
@@ -532,6 +534,13 @@ export default {}
 .rental-actions .primary[data-broker-scope] { padding: 0.5em 1.1em 0.4em; border-radius: 1.2em; font-size: 1em;
 }
 .card-line .pill[data-broker-scope] { margin-right: 0.5em;
+}
+/* Loaner cards show each value on its own with a small label, never dot-joined. */
+.card-facts[data-broker-scope] { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.2em 0.9em;
+}
+.card-facts .pill[data-broker-scope] { margin-right: 0;
+}
+.card-fact-key[data-broker-scope] { margin-right: 0.4em; font-size: 0.75em; font-weight: 700; letter-spacing: 0.09em; text-transform: uppercase; color: var(--faint);
 }
 .loaner-card[data-broker-scope]:hover, .plan-stop[data-broker-scope]:hover { background: var(--panel-2);
 }
@@ -751,7 +760,8 @@ export default {}
 .unlock-heading[data-broker-scope] { display: grid; gap: 0.35em; }
 .unlock-heading h3[data-broker-scope] { margin: 0; font-size: 1em; color: #ffb27a; }
 .unlock-heading progress[data-broker-scope] { width: 100%; height: 0.25em; accent-color: var(--accent); }
-.badge-line[data-broker-scope] { color: var(--muted); font-size: 0.9em; }
+.badge-line[data-broker-scope] { display: flex; flex-wrap: wrap; gap: 0.3em; color: var(--muted); font-size: 0.9em; }
+.badge-tag[data-broker-scope] { padding: 0.25em 0.5em 0.15em; border-radius: 0.3em; background: var(--panel); line-height: 1.2; }
 .pickup-heading[data-broker-scope] { display: flex; align-items: baseline; gap: 0.8em; }
 .pickup-name[data-broker-scope] { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pickup-heading .pickup-distance[data-broker-scope] { flex: 0 0 auto; font-size: 0.9em; white-space: nowrap; }

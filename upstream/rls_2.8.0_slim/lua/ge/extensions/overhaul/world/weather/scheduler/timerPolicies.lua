@@ -93,19 +93,32 @@ M.periodic = {
     anchors = {"timer:add(math.max(0, tonumber(dt) or 0))", "if not timer:take() then return end"},
   },
   {
-    id = "logistics.reconcile", file = OVERHAUL_DIR .. "career/logistics/general.lua", clock = "sim", add = "dtSim (unclamped)",
+    id = "logistics.generation", file = OVERHAUL_DIR .. "career/logistics/general.lua", clock = "sim", add = "dtSim (unclamped)",
     period = 1, comparator = ">", mode = "subtract", initial = 0, elapsed = "none",
-    order = "background generation receives (tickTimer > 1) before reconcile and the nearby-cargo scan",
+    order = "background generation receives (tickTimer > 1) before discovery; independent of discovery resets",
     pause = "dtSim 0: no advance",
     anchors = {"tickTimer = tickTimer + dtSim", "deliveryServices.generator.updateBackgroundGeneration(tickTimer > 1)",
       "if tickTimer > 1 then", "tickTimer = tickTimer - 1"},
   },
   {
     id = "logistics.poiScan", file = OVERHAUL_DIR .. "career/logistics/general.lua", clock = "real", add = "dtReal or 0",
-    period = "config.poiScanIntervalSec", comparator = ">=", mode = "reset", initial = 0.25, elapsed = "none",
-    order = "before the delivery game time and reconcile", pause = "keeps running while paused (real time)",
-    anchors = {"poiRefresh.scanTimer = poiRefresh.scanTimer + (dtReal or 0)",
-      "poiRefresh.scanTimer >= config.poiScanIntervalSec then", "poiRefresh.scanTimer = 0"},
+    period = "config.poiScanIntervalSec", comparator = ">=", mode = "reset", initial = 0, elapsed = "none",
+    order = "dirty POIs coalesce after generation; a container discovery pass also refreshes them",
+    pause = "dirty POIs may refresh while paused; clean POIs do not poll",
+    anchors = {"discovery.poiElapsed = discovery.poiElapsed + (dtReal or 0)",
+      "discovery.poiDirty and discovery.poiElapsed >= config.poiScanIntervalSec",
+      "discovery.poiDirty, discovery.poiElapsed = false, 0"},
+  },
+  {
+    id = "logistics.discovery", file = OVERHAUL_DIR .. "career/logistics/general.lua", clock = "sim", add = "dtSim or 0",
+    period = "5 idle / 1 active", comparator = ">=", mode = "reset", initial = 0, elapsed = "none",
+    order = "bounded container and POI fallback after generation; nearby events may reset it earlier",
+    pause = "fallback stops while paused; nearby events coalesce on real time",
+    anchors = {"idleRefreshIntervalSec = 5", "activeRefreshIntervalSec = 1",
+      "discovery.elapsed = discovery.elapsed + (dtSim or 0)",
+      "local interval = runtime.deliveryModeActive and config.activeRefreshIntervalSec or config.idleRefreshIntervalSec",
+      "local fallbackDue = discovery.elapsed >= interval",
+      "discovery.dirty, discovery.elapsed, discovery.eventElapsed = false, 0, 0"},
   },
   {
     id = "economy.tick", file = OVERHAUL_DIR .. "career/economy/globalEconomy.lua", clock = "sim", add = "dtSim",
@@ -145,12 +158,12 @@ M.periodic = {
   },
 }
 
--- Stamps are deadlines or durations on wall or process clocks.
+-- Stamps are deadlines or durations on wall, process, or simulation clocks.
 M.stamps = {
-  {id = "taxi.fareTiming", file = OVERHAUL_DIR .. "jobs/taxi/taxi.lua", clock = "wall (os.time, whole seconds)",
-    effect = "speed factor and tip from os.difftime(os.time(), currentFare.startTime)",
-    pause = "pause and menu time count toward ride time",
-    anchors = {"local elapsedTime = os.difftime(os.time(), currentFare.startTime)", "currentFare.startTime = os.time()"}},
+  {id = "taxi.fareTiming", file = OVERHAUL_DIR .. "jobs/taxi/taxi.lua", clock = "simulation (dtSimSeconds)",
+    effect = "speed factor and tip from accumulated passenger-leg rideElapsed",
+    pause = "paused frames add no ride time",
+    anchors = {"local elapsedTime = currentFare.rideElapsed or 0", "currentFare.rideElapsed = 0", "currentFare.rideElapsed = (currentFare.rideElapsed or 0) + dtSimSeconds"}},
   {id = "repo.reward", file = OVERHAUL_DIR .. "jobs/repo.lua", clock = "wall (os.time)",
     effect = "time multiplier in calculateReward, at least 1 s",
     pause = "pause time counts toward elapsed seconds",

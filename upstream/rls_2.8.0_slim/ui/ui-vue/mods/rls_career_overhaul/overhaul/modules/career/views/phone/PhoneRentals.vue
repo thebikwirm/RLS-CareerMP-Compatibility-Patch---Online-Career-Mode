@@ -1,3 +1,7 @@
+<!-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul ; additional permission: licenses/RLS-BeamNG-Permission.txt
+     Copyright (C) RLS Modding
+     SPDX-License-Identifier: AGPL-3.0-only -->
+
 <template>
   <div class="phone-rentals-root">
     <div class="phone-rentals">
@@ -10,10 +14,9 @@
             <div class="rental-header">
               <div class="rental-info">
                 <span class="rental-name">{{ rental.garageName }}</span>
-                <span class="rental-meta">
-                  {{ rental.type === "upfront" ? "Upfront lease" : rental.paymentsRemaining + " payments left" }}
-                  &middot; {{ rental.type.charAt(0).toUpperCase() + rental.type.slice(1) }}
-                </span>
+                <span v-if="rental.type === 'dynamic'" class="rental-meta">{{ rental.paymentsRemaining }} payments left &middot; Dynamic</span>
+                <span v-else class="rental-meta">{{ rental.type === 'upfront' ? 'Upfront lease' : 'Fixed rent' }}</span>
+                <span v-if="rental.type === 'fixed'" class="rental-meta">{{ rental.paymentsRemaining }} payments left</span>
               </div>
               <div class="strike-dots" v-if="rental.warningLevel > 0">
                 <span class="strike-dot" v-for="s in rental.warningLevel" :key="s"></span>

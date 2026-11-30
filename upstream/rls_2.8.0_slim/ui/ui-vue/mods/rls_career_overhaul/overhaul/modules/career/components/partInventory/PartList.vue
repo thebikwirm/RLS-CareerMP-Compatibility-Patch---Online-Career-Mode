@@ -6,28 +6,29 @@
     tabindex="-1"
     v-bng-disabled="!partInventoryStore">
     <BngInput class="searchField" :label="$translate.instant('ui.common.search')" floating-label :leading-icon="icons.search" v-model.trim="partInventoryStore.searchString" />
-    <div v-if="!partInventoryStore">
-      {{ $translate.instant("ui.career.vehicleShopping.pleaseWait") }}
-    </div>
+    <HouseLoader v-if="!isInventoryLoaded" :label="$translate.instant('ui.career.vehicleShopping.pleaseWait')" />
 
     <div v-else class="part-list-scroll scroll" v-bng-ui-nav-scroll.force>
-      <Accordion class="part-groups" singular>
+      <p v-if="isSearching && !shownGroups.length" class="list-message" role="status">{{ $translate.instant('ui.career.partInventory.noSearchMatches') }}</p>
+      <Accordion v-else class="part-groups" singular>
         <AccordionItem
-          v-for="(group, index) in groups"
+          v-for="group in shownGroups"
           :key="group.id"
           :data-groupid="group.id"
-          ref="accordionItems"
+          :ref="item => { if (item) accordionItems[group.id] = item; else delete accordionItems[group.id] }"
           navigable
           @expanded="state => setGroupExpanded(group.id, state)"
-          @selected="accordionItems[index] ? accordionItems[index].captionClick() : undefined">
+          @selected="accordionItems[group.id]?.captionClick()">
           <HouseButton
-            v-if="group.id == 0"
+            v-if="group.id == 0 && group.parts.length"
             class="sell-all-button"
             compact
-            :disabled="group.parts.length === 0"
             @click="openSellPopup()">
             {{ $translate.instant("ui.career.partInventory.sellParts") }}
           </HouseButton>
+          <p v-if="!group.parts.length" class="group-empty">
+            {{ $translate.instant(group.id == 0 ? 'ui.career.partInventory.noLooseParts' : 'ui.career.partInventory.noRemovableParts') }}
+          </p>
 
           <template #caption>
             <div class="veh-part-caption">
@@ -72,11 +73,11 @@
 
 <script setup>
 import Accordion from "../PartsAccordion.vue"
-import { ref, watch, watchEffect } from "vue"
+import { computed, onScopeDispose, ref, shallowRef, watch, watchEffect } from "vue"
 import { refocusIfLost } from "../../composables/useScreenEntryFocus"
 import { lua, useBridge } from "@/bridge"
 import { BngCard, BngPropVal, BngIcon, ACCENTS, icons, BngInput } from "@/common/components/base"
-import { HouseButton, openHouseConfirmation, openHouseMessage } from "../house/index.js"
+import { HouseLoader, HouseButton, openHouseConfirmation, openHouseMessage } from "../house/index.js"
 import { vBngOnUiNav, vBngDisabled, vBngBlur, vBngScopedNav, vBngUiNavScroll } from "@/common/directives"
 import { AccordionItem } from "@/common/components/utility"
 import { addPopup } from "@/services/popup"
@@ -98,16 +99,47 @@ const immediateLimit = 15
 
 const groupBy = ref("location")
 
-const groups = ref([])
-const accordionItems = ref([])
+// Display rows are replaced together; proxying every derived field costs a full-list update.
+const groups = shallowRef([])
+const accordionItems = ref({})
 const disableInstallButtons = ref(false)
 
 const expandedGroups = ref({})
 const readyGroups = ref({})
+const pendingTimers = new Set()
+const expansionTimers = new Map()
+let clearEntryFocus = () => {}
+
+const schedule = (callback, delayMs) => {
+  const timer = setTimeout(() => {
+    pendingTimers.delete(timer)
+    callback()
+  }, delayMs)
+  pendingTimers.add(timer)
+  return timer
+}
+const cancelTimer = timer => {
+  clearTimeout(timer)
+  pendingTimers.delete(timer)
+}
+onScopeDispose(() => {
+  for (const timer of pendingTimers) clearTimeout(timer)
+  pendingTimers.clear()
+  expansionTimers.clear()
+  clearEntryFocus()
+})
+
+// Lua sends the list once the route has mounted; until then show a wait line, not an empty card.
+const isInventoryLoaded = computed(() => partInventoryStore.partInventoryData?.partList != null)
+const isSearching = computed(() => partInventoryStore.searchString !== "")
+// While searching, groups with no match are noise (every vehicle showed "(0)"); hide them.
+const shownGroups = computed(() => isSearching.value ? groups.value.filter(group => group.parts.length) : groups.value)
 
 const setGroupExpanded = (groupId, state, focusOnCollapse = false) => {
   expandedGroups.value[groupId] = state
   if (!state) {
+    cancelTimer(expansionTimers.get(groupId))
+    expansionTimers.delete(groupId)
     delete readyGroups.value[groupId]
     if (focusOnCollapse) {
       const elm = document.querySelector(`[data-groupid="${groupId}"] > .bng-accitem-caption`)
@@ -117,12 +149,13 @@ const setGroupExpanded = (groupId, state, focusOnCollapse = false) => {
   }
   if (!(groupId in readyGroups.value)) {
     readyGroups.value[groupId] = false
-    setTimeout(() => {
+    expansionTimers.set(groupId, schedule(() => {
+      expansionTimers.delete(groupId)
       // only flip to ready if the group is still expanded
       if (expandedGroups.value[groupId]) {
         readyGroups.value[groupId] = true
       }
-    }, 100)
+    }, 100))
   }
 }
 
@@ -247,7 +280,7 @@ let entryMarked = false
 watch(groups, list => {
   if (entryMarked || !list.length) return
   entryMarked = true
-  setTimeout(() => {
+  schedule(() => {
     const first = document.querySelector(".part-inventory-card .part-groups .bng-accitem-caption")
     if (!first) return
     first.setAttribute("bng-scoped-nav-autofocus", "")
@@ -255,9 +288,15 @@ watch(groups, list => {
     if (!active || active === document.body || active.closest?.(".searchField")) refocusIfLost(() => first, { force: true })
     // drop the mark once the player has moved on from it (the route's scope activation can come
     // before or after this), or after a while at the latest
-    const drop = () => first.removeAttribute("bng-scoped-nav-autofocus")
+    const drop = () => {
+      first.removeAttribute("bng-scoped-nav-autofocus")
+      first.removeEventListener("focusout", drop)
+      cancelTimer(expiryTimer)
+      clearEntryFocus = () => {}
+    }
+    clearEntryFocus = drop
     first.addEventListener("focusout", drop, { once: true })
-    setTimeout(drop, 10000)
+    const expiryTimer = schedule(drop, 10000)
   }, 50)
 }, { flush: "post" })
 
@@ -511,6 +550,23 @@ watch(groups, () => {
 .center,
 .right {
   text-align: left;
+}
+
+/* ---- empty and waiting states: one muted line, never a blank card */
+.list-message,
+.group-empty {
+  margin: 0;
+  color: var(--muted);
+  font-weight: 600;
+  line-height: 1.35;
+}
+.list-message {
+  padding: 0.6em 0.85em 0.6em 0.1em;
+  font-size: 1em;
+}
+.group-empty {
+  padding: 0.5em 0.6em 0.4em 0.5em;
+  font-size: 0.9em;
 }
 
 /* ---- buttons: neutral compact house buttons */

@@ -2,7 +2,6 @@
   "displayName": "Keyboard",
   "imagePack": "keyboard",
   "bindings": [
-    {"control": "ctrl l", "action": "overhaulLuaReload"},
-    {"control": "ctrl-shift p", "action": "openPhone"}
+    {"control": "ctrl l", "action": "overhaulLuaReload"}
   ]
 }

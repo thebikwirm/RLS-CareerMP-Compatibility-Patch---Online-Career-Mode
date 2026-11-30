@@ -1,4 +1,4 @@
--- Job-owned passenger seats and occupant drawing, with layouts retained between claims.
+-- Empty-seat visibility and job-owned passenger drawing, with layouts retained between claims.
 -- Read seat ownership, layouts and meshes, claims and slot filling, update, then public API and hooks.
 local M = {}
 M.dependencies = {'overhaul_vehicles_legacyDriverSeat'}
@@ -15,6 +15,15 @@ local groups = {}
 local restoredGroups
 local elapsed = 0
 local pendingFills = {}
+local pendingVisibility = {}
+-- Render/reconcile only active jobs; defer orphan-claim cleanup one frame after load.
+local onUpdate
+local function refreshUpdateHook()
+  local callback = (next(groups) or restoredGroups) and onUpdate or nil
+  if M.onUpdate == callback then return end
+  M.onUpdate = callback
+  if extensions and extensions.hookUpdate then extensions.hookUpdate('onUpdate') end
+end
 -- Draw layouts per owner; they outlive the claims, so a stopped driver keeps its drawing.
 local layouts = {}
 
@@ -234,6 +243,7 @@ end
 local function clear(owner, keepLayout)
   local group = groups[owner]
   groups[owner] = nil
+  refreshUpdateHook()
   if not keepLayout then layouts[owner] = nil end
   if group then
     undraw(group)
@@ -250,7 +260,15 @@ local function hideDrawn(vehicleId, seatIds)
   undraw(group)
 end
 
+local ownedVehicles = {}
+local ownershipInventory
+local function invalidateOwnership()
+  ownedVehicles = {}
+end
+
 local function clearAll()
+  invalidateOwnership()
+  pendingVisibility = {}
   table.clear(pendingFills)
   table.clear(layouts)
   local previous = groups
@@ -258,6 +276,7 @@ local function clearAll()
   for _, group in pairs(previous) do undraw(group) clearClaims(group) end
   for _, group in pairs(restoredGroups or {}) do clearClaims(group) end
   restoredGroups = nil
+  refreshUpdateHook()
 end
 
 local function reconcile(group)
@@ -306,6 +325,7 @@ local function newGroup(owner, vehicleId)
   local group = {owner = owner, vehicleId = vehicleId, count = 0, seats = {}, spareSeats = {}, owned = {}, current = {},
     meshes = {}, paths = {}, view = {}, drawn = {}}
   groups[owner] = group
+  refreshUpdateHook()
   return group
 end
 
@@ -361,7 +381,7 @@ local function displayRestore(owner)
     refreshOwnedSeats(group)
     findMeshes(group)
     showMeshes(group, true)
-    if group.count == 0 and #group.seats == 0 and #layout.seats == 0 then groups[owner] = nil end
+    if group.count == 0 and #group.seats == 0 and #layout.seats == 0 then groups[owner] = nil; refreshUpdateHook() end
   end
 end
 
@@ -450,9 +470,79 @@ local function onSeatFillConditions(vehicleId, partConditions)
   end
 end
 
+-- Default visibility -----------------------------------------------------------------------------
+
+-- Whole-vehicle fades and part highlights reset mesh alpha after the stock seat
+-- system has hidden empty seats. Hide empty seats again after those writes;
+-- occupied seats keep stock rendering, including the player's first-person head mask.
+local playerMeshes = {}
+local function isPlayerVehicle(id)
+  if not id then return false end
+  local inventory = overhaul_career_garage_inventory
+  if inventory ~= ownershipInventory then
+    invalidateOwnership()
+    ownershipInventory = inventory
+  end
+  -- Cache misses as well as hits: unowned traffic fades must not poll inventory.
+  if ownedVehicles[id] == nil then
+    ownedVehicles[id] = not not (inventory and inventory.getInventoryIdFromVehicleId
+      and inventory.getInventoryIdFromVehicleId(id))
+  end
+  return ownedVehicles[id] or id == be:getPlayerVehicleID(0)
+end
+
+local function onVehicleVisible(id)
+  if not isPlayerVehicle(id) then return end
+  local data = core_vehicle_manager.getVehicleData(id)
+  local veh = scenetree and scenetree.findObjectById(id)
+  if data and data.vdata and veh then
+    local cached = playerMeshes[id]
+    if not cached or cached.data ~= data.vdata then
+      local group = {vehicleId = id, owned = {}, meshes = {}, paths = {}, drawn = {all = true}}
+      findMeshes(group)
+      cached = {data = data.vdata, meshes = group.meshes}
+      playerMeshes[id] = cached
+    end
+    local allowed = {}
+    local api = gameplay_seatOccupants
+    for _, seat in ipairs(api and api.getSeats and api.getSeats(id) or {}) do
+      if seat.occupantType == 'dummy' or seat.occupantType == 'player' then
+        allowed[seat.seatId] = true
+      end
+    end
+    for _, entry in ipairs(cached.meshes) do
+      if not allowed[entry.seatId] then drawMesh(veh, entry, false) end
+    end
+  end
+  for _, group in pairs(groups) do
+    if group.vehicleId == id then showMeshes(group) end
+  end
+end
+
+-- Stock seat rendering also runs in an asynchronous cargo reply after camera
+-- changes and rebuilds. Queue one ping after that event's handlers have run, so
+-- empty seats are hidden again after the stock reply, without an idle hook.
+local function restoreAfterSeatSync(id)
+  if not id or id == -1 or pendingVisibility[id] or not isPlayerVehicle(id) then return end
+  if not core_jobsystem or not core_vehicleBridge then return end
+  local token = {}
+  pendingVisibility[id] = token
+  core_jobsystem.create(function(job)
+    job.sleep(0)
+    if pendingVisibility[id] ~= token then return end
+    local vehicle = scenetree.findObjectById(id)
+    if not vehicle then pendingVisibility[id] = nil; return end
+    core_vehicleBridge.requestValue(vehicle, function()
+      if pendingVisibility[id] ~= token then return end
+      pendingVisibility[id] = nil
+      onVehicleVisible(id)
+    end, 'ping')
+  end)
+end
+
 -- Per-frame update --------------------------------------------------------------------------------
 
-local function onUpdate(dtReal)
+onUpdate = function(dtReal)
   -- Vanilla restores its claims separately; wait until all deserialization hooks finish.
   if restoredGroups then
     for _, group in pairs(restoredGroups) do
@@ -460,6 +550,7 @@ local function onUpdate(dtReal)
       clearClaims(group)
     end
     restoredGroups = nil
+    refreshUpdateHook()
   end
   elapsed = elapsed + (dtReal or 0)
   if elapsed < 0.5 then
@@ -482,10 +573,15 @@ local function onVehicleSwitched(_, newId, player)
   for owner, group in pairs(groups) do
     if group.vehicleId ~= newId then clear(owner, true) end
   end
+  onVehicleVisible(newId)
+  restoreAfterSeatSync(newId)
 end
 
 local function onVehicleDestroyed(vehicleId)
   pendingFills[vehicleId] = nil
+  ownedVehicles[vehicleId] = nil
+  playerMeshes[vehicleId] = nil
+  pendingVisibility[vehicleId] = nil
   -- also the layouts kept for a roleplay pause, which have no live group
   for owner, layout in pairs(layouts) do
     if layout.vehicleId == vehicleId then layouts[owner] = nil end
@@ -521,7 +617,8 @@ local function onDeserialized(data)
     claims[owner] = {vehicleId = group.vehicleId, seats = seats, previewed = group.previewed}
   end
   clearAll()
-  restoredGroups = claims
+  restoredGroups = next(claims) and claims or nil
+  refreshUpdateHook()
 end
 
 -- Public API --------------------------------------------------------------------------------------
@@ -545,7 +642,26 @@ M.onSeatFillConditions = onSeatFillConditions
 
 -- Game hooks --------------------------------------------------------------------------------------
 
-M.onUpdate = onUpdate
+M.onOverhaulInventoryBindingsChanged = invalidateOwnership
+M.onOverhaulVehicleAdded = invalidateOwnership
+M.onOverhaulVehicleRemoved = invalidateOwnership
+M.onOverhaulSetupInventoryFinished = invalidateOwnership
+M.onVehicleVisible = onVehicleVisible
+local function onVehicleRebuilt(id)
+  ownedVehicles[id] = nil
+  playerMeshes[id] = nil
+  pendingVisibility[id] = nil -- a replaced vehicle can drop the old ping reply
+  onVehicleVisible(id)
+  restoreAfterSeatSync(id)
+end
+M.onVehicleSpawned = onVehicleRebuilt
+M.onVehicleReplaced = onVehicleRebuilt
+M.onCameraChanged = function(player)
+  if player and player ~= 0 then return end
+  restoreAfterSeatSync(be:getPlayerVehicleID(0))
+end
+M.onSeatOccupantEnter = function(_, id) restoreAfterSeatSync(id) end
+M.onSeatOccupantExit = M.onSeatOccupantEnter
 M.onVehicleSwitched = onVehicleSwitched
 M.onVehicleDestroyed = onVehicleDestroyed
 M.onOverhaulBeforeSetProfile = clearAll

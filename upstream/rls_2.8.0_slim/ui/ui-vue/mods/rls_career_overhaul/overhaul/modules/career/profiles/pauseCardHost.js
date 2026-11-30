@@ -1,6 +1,11 @@
+// RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul ; additional permission: licenses/RLS-BeamNG-Permission.txt
+// Copyright (C) RLS Modding
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Stock pause content is bundled. Mount in its existing card using the entry-card host pattern.
 import { getComponent } from '@/services/uiMods'
 import { runRaw } from '@/bridge/libs/Lua.js'
+import { useBridge } from '@/bridge'
 import { reportUiFailure } from '../utils/safeLua'
 
 const CARD_FILE = '/ui/ui-vue/mods/rls_career_overhaul/overhaul/modules/career/components/OverhaulCareerCard.vue'
@@ -8,6 +13,9 @@ let stopRoute, observer, host, stock, previousDisplay
 let navContainer, previousChildNav
 let mainCard, enterSkills
 let generation = 0
+const VEHICLE_EVENTS = ['VehicleFocusChanged', 'VehicleChange', 'VehicleConfigChange']
+let stopVehicleEvents
+const refreshVehicle = () => onRoute(window.vueRouter.currentRoute.value)
 
 function stopWaiting() {
   observer?.disconnect()
@@ -97,10 +105,15 @@ async function onRoute(route) {
 
 export function startPauseCareerCard() {
   stopPauseCareerCard()
+  const { events } = useBridge()
+  for (const event of VEHICLE_EVENTS) events.on(event, refreshVehicle)
+  stopVehicleEvents = () => { for (const event of VEHICLE_EVENTS) events.off(event, refreshVehicle) }
   stopRoute = window.Vue.watch(window.vueRouter.currentRoute, onRoute, { immediate: true, flush: 'post' })
 }
 
 export function stopPauseCareerCard() {
+  stopVehicleEvents?.()
+  stopVehicleEvents = null
   stopRoute?.()
   stopRoute = null
   unmount()

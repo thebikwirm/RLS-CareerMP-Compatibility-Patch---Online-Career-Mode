@@ -37,7 +37,11 @@ const easeInOut = t => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 
 /** Leaves immediately and eases in — right for a step that just has to be there. */
 const easeOut = t => 1 - Math.pow(1 - t, 3)
 
-export function useProfileStrip({ cards, stripRef, trackRef, probeHero, probeSmall }) {
+/**
+ * `createCardOnly` is true when there are no saves at all. The create card is
+ * then the whole strip and CSS centres it, so the track stays where it is.
+ */
+export function useProfileStrip({ cards, createCardOnly, stripRef, trackRef, probeHero, probeSmall }) {
   /**
    * Which card the strip is parked on. -1 is the create card, which sits ahead of
    * the saves and centres like the rest but never expands. Starts on the first
@@ -89,6 +93,7 @@ export function useProfileStrip({ cards, stripRef, trackRef, probeHero, probeSma
    * while browsing every card is the same width and the centring has to agree.
    */
   function offsetForCard(index) {
+    if (createCardOnly?.value) return 0
     if (!geom.small) measureStrip()
     const { small, hero, gap, padLeft, stripWidth } = geom
     if (!small) return 0
@@ -298,6 +303,13 @@ export function useProfileStrip({ cards, stripRef, trackRef, probeHero, probeSma
     const kept = prevId ? list.findIndex(profile => profile.id === prevId) : -1
     focusCard(kept >= 0 ? kept : list.length ? 0 : -1, { animate: false, immediate: true })
   })
+
+  /**
+   * Entering or leaving the lone-card layout swaps the track's padding, even when
+   * the result set stays the same (a search that matches nothing while the saves
+   * underneath it come or go). Re-measure once the new class is on and snap there.
+   */
+  if (createCardOnly) watch(createCardOnly, () => nextTick(onStripResize))
 
   /** Cancels the pending open and the slide in flight; the view calls it on unmount. */
   function dispose() {

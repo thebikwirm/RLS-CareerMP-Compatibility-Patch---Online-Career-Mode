@@ -13,22 +13,25 @@ local PROXIMITY_BLOCK_DISTANCE_METERS = 50
 
 -- State -------------------------------------------------------------------------------------------
 
-local state = {
-  enabled = true,
-  timerSeconds = 1800,
-  elapsed = 0,
-  rootFound = false,
-  missingRootWarned = false,
-  configFileExists = false,
-  groups = {},
-  groupOrder = {},
-  config = nil,
-  configPath = nil,
-  warnings = {},
-  lastTriggerTime = nil,
-  lastMapResetTime = nil,
-  pendingQueue = false
-}
+local function newState()
+  return {
+    enabled = false,
+    timerSeconds = 1800,
+    elapsed = 0,
+    rootFound = false,
+    missingRootWarned = false,
+    configFileExists = false,
+    groups = {},
+    groupOrder = {},
+    config = nil,
+    configPath = nil,
+    warnings = {},
+    lastTriggerTime = nil,
+    lastMapResetTime = nil,
+    pendingQueue = false
+  }
+end
+local state = newState()
 
 -- Scene helpers -----------------------------------------------------------------------------------
 
@@ -649,16 +652,10 @@ local function scanSceneTree()
   local root = findDynamicRoutesRoot()
   if not root then
     state.rootFound = false
-    if not state.missingRootWarned then
-      addWarning("Scene group 'overhaul_world_dynamicRoutes' not found (including MissionGroup search). Dynamic route switching is disabled until reload/rescan finds it.")
-      state.missingRootWarned = true
-    end
     return false
   end
 
   state.rootFound = true
-  state.missingRootWarned = false
-
   local seenGroups = {}
   local rootChildren = listChildrenSafe(root)
   if #rootChildren == 0 then
@@ -807,8 +804,9 @@ local function reloadConfigAndRescan()
 
   local existingConfig = nil
   local hasValidConfig = false
+  local configExists = state.configPath and FS:fileExists(state.configPath)
   if state.configPath then
-    if FS:fileExists(state.configPath) then
+    if configExists then
       existingConfig = jsonReadFile(state.configPath)
       if existingConfig == nil then
         addWarning("Failed to parse existing dynamicRoute.json.")
@@ -818,6 +816,13 @@ local function reloadConfigAndRescan()
     end
   else
     addWarning("Cannot resolve current level identifier. Config path unavailable.")
+  end
+
+  -- Scene-only maps use generated defaults; a config without its scene needs a warning.
+  if state.rootFound then state.missingRootWarned = false end
+  if configExists and not state.rootFound and not state.missingRootWarned then
+    addWarning("Scene group 'overhaul_world_dynamicRoutes' not found (including MissionGroup search). Dynamic route switching is disabled until reload/rescan finds it.")
+    state.missingRootWarned = true
   end
 
   state.configFileExists = hasValidConfig
@@ -836,6 +841,8 @@ local function reloadConfigAndRescan()
     state.enabled = true
     state.config.enabled = true
   end
+
+  state.enabled = state.enabled and state.rootFound
 
   if foundRoot and hasValidConfig then
     resolveInitialActiveOptions()
@@ -1061,27 +1068,28 @@ M.getConfigPath = function() return state.configPath end
 
 -- Game hooks --------------------------------------------------------------------------------------
 
-local function onLevelLoaded()
-  reloadConfigAndRescan()
+-- Readiness is stale at the menu and resets to -1 on Lua reload in a map.
+-- The mission distinguishes those cases; 0/1 still mean scene loading.
+local function isWorldLoaded()
+  local mission = getMissionFilename()
+  return type(mission) == "string" and mission ~= "" and worldReadyState ~= 0 and worldReadyState ~= 1
 end
 
 local function onWorldReadyState(worldReadyState)
   if worldReadyState == 2 then
     reloadConfigAndRescan()
+  else
+    state = newState()
   end
 end
 
-local function onReset()
-  reloadConfigAndRescan()
-end
-
-local function onInit()
-  math.randomseed(os.time())
-  reloadConfigAndRescan()
-end
-
 local function onExtensionLoaded()
-  reloadConfigAndRescan()
+  math.randomseed(os.time())
+  if isWorldLoaded() then reloadConfigAndRescan() end
+end
+
+local function onClientEndMission()
+  state = newState()
 end
 
 local function applyPendingQueue()
@@ -1115,9 +1123,7 @@ local function onUpdate(dt)
   state.pendingQueue = true
 end
 
-M.onLevelLoaded = onLevelLoaded
-M.onReset = onReset
-M.onInit = onInit
+M.onClientEndMission = onClientEndMission
 M.onExtensionLoaded = onExtensionLoaded
 M.onScreenFadeState = onScreenFadeState
 M.onWorldReadyState = onWorldReadyState

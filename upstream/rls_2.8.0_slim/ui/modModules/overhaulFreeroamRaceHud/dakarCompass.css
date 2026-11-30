@@ -1,3 +1,8 @@
+/* RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul ; additional permission: licenses/RLS-BeamNG-Permission.txt
+ * Copyright (C) RLS Modding
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
 .dkc-overlay {
   position: fixed;
   inset: 0;
@@ -109,6 +114,7 @@
   border-radius: 4px;
   background: linear-gradient(180deg, #f4c49c 0%, #e0703a 100%);
   transform-origin: 50% 100%;
+  transition: transform 50ms linear;
   box-shadow: 0 0 12px rgba(224, 107, 50, 0.55);
 }
 

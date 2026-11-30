@@ -1,3 +1,7 @@
+<!-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul ; additional permission: licenses/RLS-BeamNG-Permission.txt
+     Copyright (C) RLS Modding
+     SPDX-License-Identifier: AGPL-3.0-only -->
+
 <template>
   <div class="taxi-container" ref="container">
     <!-- Minimap Background -->
@@ -155,10 +159,9 @@
     <div class="disabled-overlay" v-if="currentState === 'disabled'">
       <button type="button" class="phone-overlay-dismiss" bng-no-nav="true" tabindex="-1" aria-label="Close overlay" @click="closeDisabledOverlay"></button>
       <div class="disabled-modal" v-bng-scoped-nav="modalScopes.disabled" v-bc-modal-focus v-bng-on-ui-nav:back="closeTopLayer">
-        <button bng-scoped-nav-autofocus class="disabled-close" @click="closeDisabledOverlay">✕</button>
-        <div class="disabled-icon">🚫</div>
-        <div class="disabled-title">Taxi Unavailable</div>
-        <div class="disabled-message">{{ disabledReason || "Taxi is currently disabled" }}</div>
+        <PhoneAppNotice card :icon="icons.person" :message="disabledReason || 'Taxi is currently disabled'">
+          <button type="button" bng-scoped-nav-autofocus @click="closeDisabledOverlay">OK</button>
+        </PhoneAppNotice>
       </div>
     </div>
 
@@ -179,6 +182,7 @@ import { usePhoneAppLayers, usePhoneAppFocus } from './controllerLayers.js'
 import { ref, onMounted, onUnmounted, computed } from "vue";
 import { useMinimapStore } from "../../stores/minimapStore";
 import { BngIcon, icons } from "@/common/components/base";
+import PhoneAppNotice from "../../components/phone/PhoneAppNotice.vue";
 import { useEvents } from "@/services/events";
 import { lua } from "@/bridge";
 
@@ -370,7 +374,7 @@ onUnmounted(() => {
 
 <style scoped lang="scss">
 .phone-overlay-dismiss { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: transparent; }
-.disabled-modal { position: relative; z-index: 1; }
+.disabled-modal { z-index: 1; }
 .taxi-container {
   position: relative;
   width: 100%;
@@ -817,63 +821,12 @@ onUnmounted(() => {
 }
 
 .disabled-modal {
-  background: rgba(255, 255, 255, 0.95);
-  color: rgb(0, 0, 0);
-  padding: 3em 2em 2.5em 2em; /* Extra top padding for close button */
-  border-radius: 20px;
-  text-align: center;
-  font-weight: 600;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.3);
-  border: 2px solid rgba(0, 0, 0, 0.1);
-  max-width: 85%;
-  animation: fadeInUp 0.3s ease-out;
-  position: relative; /* For absolute positioning of close button */
-  pointer-events: auto; /* Allow interaction with the modal itself */
-}
-
-.disabled-icon {
-  font-size: 3.5em;
-  margin-bottom: 1em;
-  opacity: 0.8;
-}
-
-.disabled-title {
-  font-size: 1.8em;
-  font-weight: 700;
-  margin-bottom: 0.75em;
-  color: rgb(100, 100, 100);
-}
-
-.disabled-message {
-  font-size: 1.1em;
-  font-weight: 500;
-  line-height: 1.4;
-  color: rgb(80, 80, 80);
-}
-
-.disabled-close {
-  position: absolute;
-  top: 10px;
-  right: 15px;
-  background: rgba(0, 0, 0, 0.1);
-  border: none;
-  border-radius: 50%;
-  width: 32px;
-  height: 32px;
-  font-size: 16px;
-  font-weight: bold;
-  color: rgb(100, 100, 100);
-  cursor: pointer;
   display: flex;
-  align-items: center;
   justify-content: center;
-  transition: all 0.2s ease;
-  z-index: 11; /* Higher than overlay but lower than phone nav */
-}
-
-.disabled-close:hover {
-  background: rgba(0, 0, 0, 0.2);
-  transform: scale(1.1);
+  width: 85%;
+  animation: fadeInUp 0.3s cubic-bezier(0.23, 1, 0.32, 1);
+  position: relative;
+  pointer-events: auto; /* Allow interaction with the card itself */
 }
 
 @keyframes fadeInUp {

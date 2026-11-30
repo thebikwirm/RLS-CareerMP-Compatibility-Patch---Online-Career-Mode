@@ -180,16 +180,25 @@ function M.available(leaf)
   return false
 end
 
+-- "burnoutComp" or "road_racing" as player text ("Burnout Comp", "Road Racing"), for types no manifest names.
+local function readableKey(key)
+  local words = key:gsub("[_%-]+", " "):gsub("(%l)(%u)", "%1 %2")
+  return (words:gsub("^%s+", ""):gsub("%s+$", ""):gsub("(%a)(%w*)", function(first, rest) return first:upper() .. rest end))
+end
+
+-- Display name order: the manifest's challengeDisplay rule, then its Market Watch leaf label, then the key made readable.
 function M.typeInfo(taxonomy, key)
   for _, entry in ipairs(taxonomy.displayRules) do
     local rule = entry.rule
     if rule.key == key or (rule.prefix and key:sub(1, #rule.prefix) == rule.prefix) then
       local name = rule.name
-      if rule.suffixStart then name = name .. key:sub(rule.suffixStart):gsub("^%l", string.upper) end
+      if rule.suffixStart then name = name .. readableKey(key:sub(rule.suffixStart)) end
       return {id = key, name = name, category = rule.category}
     end
   end
-  return {id = key, name = key, category = "Other"}
+  local leaf = taxonomy.byId[key]
+  if leaf then return {id = key, name = leaf.label, category = "Other"} end
+  return {id = key, name = readableKey(key), category = "Other"}
 end
 
 return M

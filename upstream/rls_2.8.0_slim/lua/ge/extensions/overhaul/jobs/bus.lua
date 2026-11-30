@@ -1,5 +1,9 @@
 -- Bus route state, passenger boarding, stop rewards and shift settlement for one career.
 -- Read config and state, named parts, route phases, frame update, public controls and hooks.
+local recordRoute = require("overhaul/lib/progression/logbookFeed").register("overhaul.busRouteCompleted", {
+  title = "Bus route completed", label = "Jobs", icon = "bus"
+}, "jobs/bus.lua")
+
 local M = {}
 local shared = {}
 local parts = {}
@@ -578,6 +582,7 @@ local function routeSettlementMessage(reason, payout)
 end
 
 local function endRoute(reason, payout)
+  local completedRouteName = currentRouteName
   overhaul_vehicles_passengerOccupants.clear('bus')
   paxWalkers.destroy()
   if not (currentRouteActive or pendingRouteInit or stopMonitorActive) then return false end
@@ -621,6 +626,8 @@ local function endRoute(reason, payout)
     if accepted ~= true then
       -- Refusal historically finishes the route; preserve that outcome without a retry.
       log('W', 'bus', 'Route payout refused: ' .. tostring(problem))
+    elseif not (overhaul_career_work_employment and overhaul_career_work_employment.isOnShift()) then
+      recordRoute({detail = completedRouteName or "Bus route settled", money = routePayout.amount ~= 0 and routePayout.amount or nil})
     end
   end
 
@@ -1423,7 +1430,7 @@ M.getEmploymentTaskGuidance = function()
     local name = stop and stopDisplayNames[stop:getName()] or nil
     return {label = endingShift and "Finish your bus route" or "Drive to the next bus stop",
       subtext = endingShift and string.format("Drop off %d passengers at the next stop to end the day", passengersOnboard)
-        or string.format("%s · %d passengers aboard", name or ("Stop " .. tostring(currentStopIndex)), passengersOnboard)}
+        or string.format("%s / %d passengers aboard", name or ("Stop " .. tostring(currentStopIndex)), passengersOnboard)}
   end
   return {label = "Enter your bus", subtext = "Get in your assigned or personal bus to begin the route"}
 end

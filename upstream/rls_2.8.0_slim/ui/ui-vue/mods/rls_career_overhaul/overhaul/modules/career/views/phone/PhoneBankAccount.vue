@@ -1,3 +1,7 @@
+<!-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul ; additional permission: licenses/RLS-BeamNG-Permission.txt
+     Copyright (C) RLS Modding
+     SPDX-License-Identifier: AGPL-3.0-only -->
+
 <template>
   <div class="phone-bank-account-root">
     <div class="phone-account-details" v-bng-ui-nav-scroll>
@@ -14,9 +18,16 @@
               ↓ Deposit
             </button>
             <button
+              v-if="account.type === 'business'"
+              class="action-btn transfer-btn"
+              @click="showTransferModal = true"
+            >
+              ⇄ Transfer
+            </button>
+            <button
+              v-else
               class="action-btn withdraw-btn"
               @click="showWithdrawModal = true"
-              :disabled="account.type === 'business'"
             >
               ↑ Withdraw
             </button>
@@ -101,6 +112,12 @@
       @close="showWithdrawModal = false"
       @withdrawn="handleWithdrawn"
     />
+    <TransferModal
+      :show="showTransferModal"
+      :source-account-id="account?.id || ''"
+      @close="showTransferModal = false"
+      @transferred="refreshBank"
+    />
   </div>
 </template>
 
@@ -114,6 +131,7 @@ import { reportUiFailure } from "../../utils/safeLua"
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import DepositModal from '../../components/bank/DepositModal.vue'
 import WithdrawModal from '../../components/bank/WithdrawModal.vue'
+import TransferModal from '../../components/bank/TransferModal.vue'
 import { lua } from '@/bridge'
 import { useRoute } from 'vue-router'
 import { useEvents } from '@/services/events'
@@ -133,6 +151,7 @@ const transactions = ref([])
 const showDeleteConfirm = ref(false)
 const showDepositModal = ref(false)
 const showWithdrawModal = ref(false)
+const showTransferModal = ref(false)
 const nowSeconds = ref(Math.floor(Date.now() / 1000))
 const savingsElapsed = ref(0)
 let clockTimer = null
@@ -335,6 +354,7 @@ onBeforeUnmount(() => {
   showDeleteConfirm.value = false
   showDepositModal.value = false
   showWithdrawModal.value = false
+  showTransferModal.value = false
 })
 
 </script>
@@ -436,6 +456,20 @@ onBeforeUnmount(() => {
 
   &:hover:not(:disabled) {
     background: #dc2626;
+  }
+}
+
+.transfer-btn {
+  background: rgba(255, 255, 255, 0.2);
+  color: white;
+
+  &:hover {
+    background: rgba(255, 255, 255, 0.3);
+  }
+
+  &.focus-visible {
+    outline: 2px solid var(--bng-orange-b400, #ff6600);
+    outline-offset: 2px;
   }
 }
 

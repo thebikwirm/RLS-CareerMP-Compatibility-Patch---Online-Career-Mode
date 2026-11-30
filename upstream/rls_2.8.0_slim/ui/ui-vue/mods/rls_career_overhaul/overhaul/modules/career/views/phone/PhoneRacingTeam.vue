@@ -1,3 +1,7 @@
+<!-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul ; additional permission: licenses/RLS-BeamNG-Permission.txt
+     Copyright (C) RLS Modding
+     SPDX-License-Identifier: AGPL-3.0-only -->
+
 <template>
   <div class="phone-racing-team-root" v-bng-on-ui-nav:tab_l="event => changePhoneTab(-1, event)" v-bng-on-ui-nav:tab_r="event => changePhoneTab(1, event)">
     <header v-if="hasBusiness && !loading" class="phone-app-header">
@@ -24,12 +28,11 @@
         <span>Loading...</span>
       </div>
 
-      <div v-else-if="!hasBusiness" class="error-state">
-        <span>{{ skillLockedMessage }}</span>
-        <button type="button" class="btn btn-secondary" @click="loadingData" @mousedown.stop>
-          Retry
-        </button>
-      </div>
+      <PhoneAppNotice v-else-if="loadFailed" :icon="icons.danger" message="Your racing team could not be loaded.">
+        <button type="button" class="primary" @click="loadingData" @mousedown.stop>Try again</button>
+      </PhoneAppNotice>
+
+      <PhoneAppNotice v-else-if="!hasBusiness" title="Racing Team is locked" :message="skillLockedMessage" />
 
       <template v-else>
         <div class="phone-racing-team-panel">
@@ -102,6 +105,7 @@
       <div
         v-if="showSellModal"
         class="phone-fleet-modal-overlay"
+        data-phone-surface
         @click.self.stop="cancelSell"
         @mousedown.self.stop="cancelSell"
       >
@@ -145,7 +149,9 @@ import HomeFinancesWidget from "../../components/businessComputer/widgets/HomeFi
 import BusinessRacingTab from "../../components/businessComputer/types/racingTeam/BusinessRacingTab.vue"
 import BusinessDriversTab from "../../components/businessComputer/types/racingTeam/BusinessDriversTab.vue"
 import { formatSanctionedClassCompact, pwBucketX1000 } from "../../utils/sanctionedClassFormat"
-import { DEFAULT_SKILL_LOCKED_MESSAGE } from "../../utils/phoneAppRegistry"
+import { getAppLockedMessage } from "../../utils/phoneAppRegistry"
+import PhoneAppNotice from "../../components/phone/PhoneAppNotice.vue"
+import { icons } from "@/common/components/base"
 
 usePhoneAppFocus()
 
@@ -160,11 +166,12 @@ function changePhoneTab(direction, event) {
 const computerStore = useBusinessComputerStore()
 const sessionStore = useBusinessSessionStore()
 const vehiclesStore = useBusinessVehiclesStore()
-const skillLockedMessage = DEFAULT_SKILL_LOCKED_MESSAGE
+const skillLockedMessage = computed(() => getAppLockedMessage("racing-team"))
 const moneyFormat = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 })
 
 const loading = ref(true)
 const hasBusiness = ref(false)
+const loadFailed = ref(false)
 const activePhoneScreen = ref("menu")
 
 const phoneNavTabs = [
@@ -290,6 +297,7 @@ async function confirmSell() {
 
 const loadingData = async () => {
   hasBusiness.value = false
+  loadFailed.value = false
   loading.value = true
   try {
     const isCareerActive = await lua.overhaul_career_career.isActive()
@@ -313,11 +321,12 @@ const loadingData = async () => {
     }
 
     if (targetBusinessId) {
-      await sessionStore.loadBusinessData("racingTeam", targetBusinessId)
-      hasBusiness.value = true
+      hasBusiness.value = await sessionStore.loadBusinessData("racingTeam", targetBusinessId)
+      loadFailed.value = !hasBusiness.value
     }
   } catch (error) {
     hasBusiness.value = false
+    loadFailed.value = true
   } finally {
     loading.value = false
   }
@@ -511,8 +520,7 @@ onUnmounted(() => {
   }
 }
 
-.loading-state,
-.error-state {
+.loading-state {
   flex: 1;
   display: flex;
   flex-direction: column;

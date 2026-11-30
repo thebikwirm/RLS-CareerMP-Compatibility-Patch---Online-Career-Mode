@@ -7,11 +7,6 @@
       </BngCardHeading>
 
       <div v-if="!computerLoading" class="computer-actions scroll" v-bng-ui-nav-scroll>
-        <div class="action-header">
-          <div class="line left"></div>
-          <div class="title">Vehicle Management</div>
-          <div class="line right"></div>
-        </div>
         <div v-if="hasVehicles" class="vehicle-select-container">
           <div class="vehicle-hero">
             <div class="hero-photo" :class="{ locked: !!vehicleLock }">
@@ -71,14 +66,18 @@
                 <span class="picker-bind" v-bng-on-ui-nav:tab_l.asMouse @click="switchActiveVehicle(-1)">
                   <BngBinding ui-event="tab_l" controller />
                 </span>
-                <div class="picker-strip">
+                <button class="picker-arrow" :disabled="!canScrollLeft" aria-label="Scroll vehicles left" @click="scrollPage(-1)">&#8249;</button>
+                <div ref="strip" class="picker-strip" aria-label="Owned vehicles">
                   <button v-for="(veh, idx) in computerStore.computerData.vehicles" :key="veh.inventoryId"
                     class="picker-thumb" :class="{ active: veh.inventoryId == computerStore.activeInventoryId }"
-                    bng-no-nav="true" tabindex="-1" :title="veh.vehicleName" @click="selectVehicle(idx)">
+                    bng-nav-item tabindex="0" v-bng-on-ui-nav:ok.asMouse.focusRequired
+                    :aria-label="veh.vehicleName" :aria-pressed="veh.inventoryId == computerStore.activeInventoryId"
+                    :title="veh.vehicleName" @click="selectVehicle(idx)">
                     <img v-if="veh.thumbnail && !brokenImages.has(veh.thumbnail)" :src="veh.thumbnail" alt="" @error="markBroken(veh.thumbnail)" />
                     <span v-else class="picker-name">{{ veh.vehicleName }}</span>
                   </button>
                 </div>
+                <button class="picker-arrow" :disabled="!canScrollRight" aria-label="Scroll vehicles right" @click="scrollPage(1)">&#8250;</button>
                 <span class="picker-bind" v-bng-on-ui-nav:tab_r.asMouse @click="switchActiveVehicle(1)">
                   <BngBinding ui-event="tab_r" controller />
                 </span>
@@ -111,11 +110,6 @@
           <p> Place a vehicle in your garage to access modify and manage it.</p>
         </div>
 
-        <div class="action-header" v-if="computerStore.generalComputerFunctions">
-          <div class="line left"></div>
-          <div class="title">General Computer Functions</div>
-          <div class="line right"></div>
-        </div>
         <div v-if="computerStore.generalComputerFunctions" class="general-functions-container">
           <div class="actions-list">
             <template v-for="(computerFunction, index) in computerStore.generalComputerFunctions"
@@ -151,11 +145,6 @@
           </div>
         </div>
 
-        <div class="action-header" v-if="computerStore.activityComputerFunctions?.length">
-          <div class="line left"></div>
-          <div class="title">Activities & Events</div>
-          <div class="line right"></div>
-        </div>
         <div class="activities-container" v-if="computerStore.activityComputerFunctions?.length">
           <div class="actions-list">
             <template v-for="(computerFunction, index) in computerStore.activityComputerFunctions"
@@ -185,6 +174,7 @@
 </template>
 
 <script setup>
+import { useVehicleStrip } from "../composables/useVehicleStrip.js"
 import { $translate } from "@/services/translation"
 import { reportUiFailure } from "../utils/safeLua"
 
@@ -206,6 +196,7 @@ const focusScreenEntry = useScreenEntry()
 const { units } = useBridge()
 const computerStore = useComputerStore()
 const currentVehicleData = ref(null)
+const { strip, canScrollLeft, canScrollRight, scrollPage } = useVehicleStrip(() => computerStore.activeInventoryId)
 
 // Vehicle showcase: only what the rest of the screen doesn't already say
 // (the title names this garage, so location shows only when the car is elsewhere).
@@ -491,38 +482,6 @@ onUnmounted(kill)
   padding-bottom: var(--space-2);
 }
 
-/* Section head: small faint caps + hairline rule (house .split-head / .caption) */
-.action-header {
-  display: flex;
-  align-items: center;
-  gap: 0.7em;
-  margin-top: 0.15em;
-
-  .title {
-    flex: 0 0 auto;
-    font-size: 0.78em;
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    line-height: 1;
-    text-transform: uppercase;
-    color: var(--faint);
-    padding-top: 0.15em; /* Overpass caps sit high */
-  }
-  /* reset the house .line list-row styles; here it is only a rule */
-  .line {
-    display: block;
-    flex: 1 1 auto;
-    height: 1px;
-    min-width: 0;
-    padding: 0;
-    border: 0;
-    background: var(--line);
-    &.left {
-      display: none;
-    }
-  }
-}
-
 /* Vehicle showcase: big photo left; name, value, three fixed spec lines and the
    car picker on the right. Fixed height: nothing appears or disappears per car. */
 .vehicle-hero {
@@ -740,21 +699,34 @@ onUnmounted(kill)
     display: none;
   }
 }
+.picker-arrow {
+  flex: 0 0 1.2em;
+  align-self: stretch;
+  border: 0;
+  border-radius: var(--radius-thumb);
+  background: var(--panel-2);
+  color: var(--accent);
+  font: inherit;
+  font-size: 1.3em;
+  cursor: pointer;
+  &:disabled { opacity: 0.25; cursor: default; }
+  &:hover:not(:disabled), &.focus-visible { background: var(--panel); outline: 2px solid var(--accent); }
+}
 .picker-strip {
   display: flex;
   gap: 0.4em;
   min-width: 0;
   overflow-x: auto;
+  flex: 1;
   scrollbar-width: none;
-  &::-webkit-scrollbar {
-    display: none;
-  }
+  &::-webkit-scrollbar { display: none; height: 0; }
 }
 .picker-thumb {
   appearance: none;
   position: relative;
   flex: 0 0 auto;
-  width: 5.4em;
+  /* Whole cards at either end, including the space reserved for arrows. */
+  width: calc((100% - 1.2em) / 4);
   aspect-ratio: 16 / 9;
   margin: 0;
   padding: 0;
@@ -773,6 +745,11 @@ onUnmounted(kill)
   }
   &:hover {
     opacity: 0.8;
+  }
+  &.focus-visible {
+    opacity: 1;
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
   }
   &.active {
     opacity: 1;

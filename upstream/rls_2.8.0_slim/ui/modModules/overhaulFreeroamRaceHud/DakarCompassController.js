@@ -1,3 +1,7 @@
+// RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul ; additional permission: licenses/RLS-BeamNG-Permission.txt
+// Copyright (C) RLS Modding
+// SPDX-License-Identifier: AGPL-3.0-only
+
 import { createDraggableCard } from '../../modules/overhaulAngular/draggableCard.js'
 import { createSafeApply } from '../../modules/overhaulAngular/safeApply.js'
 angular.module('beamng.stuff')
@@ -11,6 +15,7 @@ angular.module('beamng.stuff')
   var layoutLoading = false
   var latestData = null
   var disposed = false
+  var needleDegrees = null
 
   const safeApply = createSafeApply($scope)
 
@@ -49,9 +54,15 @@ angular.module('beamng.stuff')
   }
 
   $scope.needleStyle = function() {
-    var degrees = Number($scope.payload.vehicleHeadingDegrees)
-    if (!isFinite(degrees)) degrees = 0
-    return { transform: 'rotate(' + degrees + 'deg)' }
+    return { transform: 'rotate(' + (needleDegrees == null ? 0 : needleDegrees) + 'deg)' }
+  }
+
+  function updateNeedle(heading) {
+    if (heading == null || !Number.isFinite(Number(heading))) return
+    var degrees = ((Number(heading) % 360) + 360) % 360
+    // Accumulate the shortest turn so crossing north never spins a full circle.
+    needleDegrees = needleDegrees == null ? degrees
+      : needleDegrees + ((degrees - needleDegrees % 360 + 540) % 360 - 180)
   }
 
   const { onMouseMove, onMouseUp, dispose: disposeDrag } = createDraggableCard($scope, layout, clampLayout, safeApply, { ignoreButtons: false, onRelease: persistLayout })
@@ -62,6 +73,7 @@ angular.module('beamng.stuff')
   const listener = angularRootScope.$on('DakarCompassUi', function(_evt, data) {
     latestData = data
     if (!data || !data.visible) {
+      needleDegrees = null
       safeApply(function() {
         $scope.visible = false
         $scope.payload = {}
@@ -85,6 +97,7 @@ angular.module('beamng.stuff')
         }
         if (!latestData || !latestData.visible) return
         $scope.payload = latestData.payload && typeof latestData.payload === 'object' ? latestData.payload : {}
+        updateNeedle($scope.payload.vehicleHeadingDegrees)
         $scope.visible = true
       })
     })

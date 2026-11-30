@@ -1,6 +1,9 @@
 -- This Source Code Form is subject to the terms of the bCDDL, v. 1.1.
 -- If a copy of the bCDDL was not distributed with this
 -- file, You can obtain one at http://beamng.com/bCDDL-1.1.txt
+
+-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul
+-- RLS modifications: Copyright (C) RLS Modding
 -- Fork of stock lua/ge/extensions/career/branches.lua (BeamNG 0.40).
 
 -- Loads the domain/branch/skill hierarchy, resolves XP levels and exposes unlock flags.
@@ -146,7 +149,9 @@ local function sanitizeBranch(branch, filePath)
   branch.description = branch.description or "ui.career.branches.noDescription"
   branch.attributeKey = branch.attributeKey or branch.pathId
   branch.order = branch.order or (10000 + #(sortedBranches or {}))
-  branch.progressCover = branch.dir .. "progressCover.jpg"
+  -- Only a cover that ships with the branch: a missing file left a blank image box on the Skills pages.
+  local coverFile = branch.dir .. "progressCover.jpg"
+  branch.progressCover = FS:fileExists(coverFile) and coverFile or nil
   branch.thumbnail = branch.dir .. "thumbnail.jpg"
   branch.isInDevelopment = branch.isInDevelopment or false
   branch.accentColor = branch.accentColor or branch.color

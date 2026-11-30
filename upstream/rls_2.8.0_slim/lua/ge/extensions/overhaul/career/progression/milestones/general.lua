@@ -1,9 +1,16 @@
 -- This Source Code Form is subject to the terms of the bCDDL, v. 1.1.
 -- If a copy of the bCDDL was not distributed with this
 -- file, You can obtain one at http://beamng.com/bCDDL-1.1.txt
+
+-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul
+-- RLS modifications: Copyright (C) RLS Modding
 -- Fork of stock lua/ge/extensions/career/modules/milestones/general.lua (BeamNG 0.40).
 -- General milestone collector: asks each milestone extension for its configs on activation and serves them by id.
 -- Keeps the stock layout on purpose so it still diffs against stock.
+local recordClaim = require("overhaul/lib/progression/logbookFeed").register("overhaul.milestoneClaimed", {
+  title = "Milestone claimed", label = "Milestones", icon = "checkmark"
+}, "career/progression/milestones/general.lua")
+
 local M = {}
 local optional = require("overhaul/lib/platform/optional")
 local milestoneConfigs = {}
@@ -94,6 +101,8 @@ local function claim(id)
   end
   overhaul_career_economy_playerAttributes.addAttributes(sumChange, require("overhaul/lib/finance/metadata").tag({tags={"milestone","reward", "gameplay"}, label={txt = "ui.career.milestones.claimedRewardsFor", context = { milestoneName = milestoneConfig.getLabel(step)}}}, "reward", {vehicleRelated = false}))
   milestones.saveData.general[id].claimedStep = step + 1
+  recordClaim({detail = milestoneConfig.getLabel(step),
+    money = sumChange.money, receipt = tostring(id) .. ":" .. tostring(step + 1)})
   extensions.hook("onOverhaulGeneralMilestoneClaimed", milestoneConfig)
 
   guihooks.trigger("toastrMsg", {type="success", label="Milestone-"..id.."-"..step, msg = "ui.career.milestones.claimedRewardsForWithRewards", context = {milestoneName =milestoneConfig.getLabel(step), rewards=table.concat(rewardsLabel,', ')}})
@@ -116,6 +125,7 @@ local function getMilestone(id)
       filter = milestoneConfig.filter or {},
       progress = {},
       rewards = nil,
+      hideTier = milestoneConfig.hideTier,
       maxStep = milestoneConfig.maxStep,
       step = milestoneConfig.maxStep,
       icon = milestoneConfig.icon or "star",
@@ -150,6 +160,7 @@ local function getMilestone(id)
         label = milestoneConfig.getProgressLabel(step, currValue, maxValue),
         done = displayValue >= target,
       }},
+      hideTier = milestoneConfig.hideTier,
       maxStep = milestoneConfig.maxStep,
       step = step-1,
       icon = milestoneConfig.icon or "star",

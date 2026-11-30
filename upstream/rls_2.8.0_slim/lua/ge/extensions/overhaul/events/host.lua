@@ -1,6 +1,14 @@
+-- This Source Code Form is subject to the terms of the bCDDL, v. 1.1.
+-- If a copy of the bCDDL was not distributed with this
+-- file, You can obtain one at http://beamng.com/bCDDL-1.1.txt
+
+-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul
+-- RLS modifications: Copyright (C) RLS Modding
+
 -- Freeroam event lifecycles, child modules, HUD updates and map markers.
 -- Owns the bound child modules, replay/traffic guards, frame updates, lifecycle and public hooks.
 local eventHelpers = require("overhaul/lib/events/helpers")
+local eventArtwork = require("overhaul/lib/events/artwork")
 local M = {}
 
 M.dependencies = { "overhaul_events_fre_host", "overhaul_events_session" }
@@ -168,7 +176,7 @@ local function formatEventPoi(raceName, race, posOverride)
   if not pos then return nil end
 
   local levelIdentifier = getCurrentLevelIdentifier()
-  local preview = "/levels/" .. levelIdentifier .. "/facilities/freeroamEvents/" .. raceName .. ".jpg"
+  local preview = eventArtwork.resolve(levelIdentifier, raceName, race.thumbnail)
 
   local vehId = be:getPlayerVehicleID(0) or 0
   if overhaul_career_career.isActive() then
@@ -199,7 +207,7 @@ local function formatEventPoi(raceName, race, posOverride)
         icon = "mission_cup_triangle",
         name = race.label,
         description = description,
-        previews = { preview },
+        previews = preview and { preview } or {},
         thumbnail = preview,
         cardIcon = "raceFlag",
       },

@@ -1,3 +1,10 @@
+-- This Source Code Form is subject to the terms of the bCDDL, v. 1.1.
+-- If a copy of the bCDDL was not distributed with this
+-- file, You can obtain one at http://beamng.com/bCDDL-1.1.txt
+
+-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul
+-- RLS modifications: Copyright (C) RLS Modding
+
 -- Loaner spawning. Map: config, facility lookup, blocked prompt, failure cleanup, placement, batch steps, public API.
 -- Read resetSpawnBatchResult, isEmploymentOffer, employmentOwnsSpawnPrompt, loanerSpawnFacility in order.
 
@@ -298,7 +305,7 @@ function spawning.new(inputs)
       spawnRuntime.batchResult.hardFail = true
     end
     if vehObj then
-      pcall(function() vehObj:delete() end)
+      pcall(function() require('overhaul/lib/vehicles/removal').delete(vehObj) end)
     end
     if reason == "occupied" then
       if not offer then

@@ -1,17 +1,20 @@
 -- Engine certification: recipe ratings, torque limits and compatible hardware.
--- Map: State; Save data; Torque curves; Authored data scan; Boost estimate; Jobs; Lifecycle and public API.
+-- Map: state/save; curves; resolved JBeam; boost estimate; migration; jobs; lifecycle.
+-- Uses stock variable and slot merging on the stored subtree; no vehicle spawn.
 
 local M = {}
 
 local jbeamIO = require("jbeam/io")
+local recipeRules = require("overhaul/career/parts/engines/enginePackages/packages/recipes")
 -- Config -------------------------------------------------------------------------------------------
 
-local SAVE_VERSION = 2
+local SAVE_VERSION = 3
+local ANALYSIS_VERSION = 5
 local SAVE_PATH = "/career/rls_career/engineCertifications.json"
 local CERTIFICATION_SECONDS = 60
 local CERTIFICATION_FEE_RATE = 0.10
+local CERTIFICATION_TORQUE_TOLERANCE = 0.01
 local HORSEPOWER_TORQUE_RPM_DIVISOR = 7127
-local RPM_PER_RAD_PER_SECOND = 9.549296596
 local ATMOSPHERE_PSI = 14.7
 local BOOST_TORQUE_GAIN = 0.55
 local MAXIMUM_ESTIMATED_BOOST_PSI = 50
@@ -24,6 +27,8 @@ local jobs = {}
 local activeSeconds = 0
 local initialized = false
 local orphanCheckPending = false
+-- Validate saved content once per loaded record, without resolving every UI tick.
+local validatedContent = setmetatable({}, {__mode = "k"})
 
 -- Save data -----------------------------------------------------------------------------------------
 
@@ -93,7 +98,7 @@ local function normalizedCurve(curve)
   return #result > 0 and result or nil
 end
 
--- Keeps the longest (then highest-torque) raw torque curve seen so far as the engine's base curve.
+-- Read the single combustion device curve after part merging.
 local function readBaseCurve(engine, curve)
   curve = readCurveFile(curve)
   if type(curve) ~= "table" then return end
@@ -145,65 +150,86 @@ local function applyTorqueModifiers(engine)
   end
 end
 
--- Authored data scan ----------------------------------------------------------------------------------
+-- Resolved JBeam ------------------------------------------------------------------------------------
 
-local function newEngineScan()
-  return {
-    rating = nil, legacyRating = nil, declaredMaxRpm = nil, limiterRpm = nil,
-    bestSamples = {}, bestPeakTorque = 0, bestPeakHp = 0,
-    forcedInduction = {}, additiveTorqueCurves = {}, multiplierTorqueCurves = {},
-    seen = {}
-  }
-end
+-- Keep the stock journal order and slot scopes, but never fill a missing stored
+-- child with today's default: that would certify hardware the player does not own.
+local function resolveRecipe(recipe, ioCtx, hardwareOnly)
+  local slots = require("jbeam/slotSystem")
+  local variables = require("jbeam/variables")
 
--- Walks authored tables for ratings, rev limits and torque curves. Forced-induction blocks are kept aside: their own numbers must not overwrite the engine's ratings.
-local function scanAuthoredTable(engine, value, insideForcedInduction)
-  if type(value) ~= "table" or engine.seen[value] then return end
-  engine.seen[value] = true
-  for key, child in pairs(value) do
-    local lower = string.lower(tostring(key))
-    if not insideForcedInduction and lower == "maxtorquerating" and tonumber(child) then
-      engine.rating = engine.rating and math.min(engine.rating, tonumber(child)) or tonumber(child)
-    elseif not insideForcedInduction and lower == "maxovertorquedamage" and tonumber(child) then
-      engine.legacyRating = engine.legacyRating and math.min(engine.legacyRating, tonumber(child)) or tonumber(child)
-    elseif not insideForcedInduction and lower == "maxrpm" then engine.declaredMaxRpm = tonumber(child) or engine.declaredMaxRpm
-    elseif not insideForcedInduction and (lower == "revlimiterrpm" or lower == "limiterrpm") then engine.limiterRpm = tonumber(child) or engine.limiterRpm
-    elseif not insideForcedInduction and lower == "maxav" and not engine.limiterRpm then
-      engine.limiterRpm = tonumber(child) and tonumber(child) * RPM_PER_RAD_PER_SECOND or nil
-    elseif not insideForcedInduction and lower == "torque" then readBaseCurve(engine, child)
-    elseif not insideForcedInduction and lower == "torquemodmult" then
-      local curve = normalizedCurve(child)
-      if curve then engine.multiplierTorqueCurves[#engine.multiplierTorqueCurves + 1] = curve end
-    elseif not insideForcedInduction and string.find(lower, "torquemod", 1, true) == 1 then
-      local curve = normalizedCurve(child)
-      if curve then engine.additiveTorqueCurves[#engine.additiveTorqueCurves + 1] = curve end
-    elseif (lower == "supercharger" or lower == "turbocharger") and type(child) == "table" then
-      engine.forcedInduction[#engine.forcedInduction + 1] = child
+  local function visit(node, path, level, inheritedOptions)
+    if level > 50 then error("Engine part nesting exceeds the JBeam limit.") end
+    local part = node.name and jbeamIO.getPart(ioCtx, node.name)
+    if not part then error("Selected engine part is unavailable: " .. tostring(node.name)) end
+    part = deepcopy(part)
+    local visited, journal, components = {}, {}, {}
+    for _, slot in ipairs(part.slots2 or part.slots or {}) do
+      local id = slot.name or slot.type
+      local child = node.children and node.children[id]
+      if child and child.name and child.name ~= "" then
+        visited[id] = true
+        local options = tableMerge(deepcopy(inheritedOptions or {}), deepcopy(slot))
+        for _, key in ipairs({"name", "type", "allowTypes", "denyTypes", "default", "description", "maxRecursion", "coreSlot", "variables"}) do options[key] = nil end
+        local childPath = path .. id .. "/" .. child.name
+        local childPart, childJournal, childComponents = visit(child, childPath .. "/", level + 1, options)
+        if not slots.partFitsSlot(childPart, slot) then error("Stored engine part no longer fits slot: " .. tostring(id)) end
+        local entry = {part, childPart, level, options, childPath, deepcopy(slot)}
+        components[#components + 1] = entry
+        for _, item in ipairs(childComponents) do components[#components + 1] = item end
+        for _, item in ipairs(childJournal) do journal[#journal + 1] = item end
+        journal[#journal + 1] = entry
+      end
     end
-    if type(child) == "table" then
-      scanAuthoredTable(engine, child, insideForcedInduction or lower == "supercharger" or lower == "turbocharger")
+    for id, child in pairs(node.children or {}) do
+      if child.name and child.name ~= "" and not visited[id] then error("Stored engine slot is unavailable: " .. tostring(id)) end
     end
+    -- Each caller receives only its subtree's postorder journal.
+    return part, journal, components
   end
+  -- The stock loader uses preorder for components and postorder for merging.
+  local root, entries, components = visit(recipe.tree, "/", 1)
+  if hardwareOnly then return root end
+  local config = {vars = deepcopy(recipe.tuning or {})}
+  local vars = variables.getAllVariables(root, entries, config)
+  variables.processComponents(root, components, config, vars)
+  variables.processParts(root, entries, config, vars)
+  if not slots.unifyPartJournal(ioCtx, entries) then error("Engine part merging failed.") end
+  return root
 end
 
--- Only these authored sections affect the static engine stress result. Traversing beams, nodes, meshes, sounds and slot metadata made cold catalog generation needlessly expensive on large modded vehicles.
-local function scanPart(engine, data)
-  scanAuthoredTable(engine, data.powertrain)
-  scanAuthoredTable(engine, data.mainEngine)
-  scanAuthoredTable(engine, data.vehicleController)
-  if type(data.supercharger) == "table" then
-    engine.forcedInduction[#engine.forcedInduction + 1] = data.supercharger
-  end
-  if type(data.turbocharger) == "table" then
-    engine.forcedInduction[#engine.forcedInduction + 1] = data.turbocharger
-  end
-end
-
-local function visitRecipeParts(engine, node, ioCtx)
-  if not node then return end
-  local data = node.name and jbeamIO.getPart(ioCtx, node.name)
-  if data then scanPart(engine, data) end
-  for _, child in pairs(node.children or {}) do visitRecipeParts(engine, child, ioCtx) end
+-- Promotion identity owns hardware equality, independently of certification's
+-- exact recipe/tune fingerprint. Every selected part in the engine subtree is
+-- hardware (including adapters, controllers and unknown third-party slots).
+-- Discover slots with the certification resolver above rather than maintaining
+-- a stock-name/category allowlist that would omit prefixed or modded hardware.
+-- The root part ID identifies the engine family; descendants retain relative
+-- slot membership and multiplicity. Vehicle/attachment paths, display data,
+-- paint and $ tuning values are never read. Length framing avoids hash clashes.
+-- Missing assets leave the blueprint intact and retryable on the next load.
+function M.computeHardwareIdentity(recipe)
+  local ok, identity = pcall(function()
+    assert(type(recipe) == "table" and type(recipe.tree) == "table")
+    local vehicleDir = string.format("/vehicles/%s/", recipe.vehicleModel)
+    assert(FS:directoryExists(vehicleDir))
+    local ioCtx = assert(jbeamIO.startLoading({vehicleDir, "/vehicles/common/"}))
+    resolveRecipe(recipe, ioCtx, true)
+    local function frame(value)
+      value = tostring(value)
+      return #value .. ":" .. value
+    end
+    local function encode(node)
+      local children = {}
+      for slot, child in pairs(node.children or {}) do
+        if child.name and child.name ~= "" then children[#children + 1] = frame(slot) .. frame(encode(child)) end
+      end
+      table.sort(children)
+      return frame(node.name) .. table.concat(children)
+    end
+    return "engine-hardware-1:" .. encode(recipe.tree)
+  end)
+  if ok then return identity end
+  return nil, "Engine hardware could not be identified."
 end
 
 -- Boost estimate -------------------------------------------------------------------------------------
@@ -244,8 +270,39 @@ end
 
 -- Reads the authored engine into `engine`: ratings, rev limits, torque curves and forced induction.
 local function collectEngineData(recipe, ioCtx)
-  local engine = newEngineScan()
-  visitRecipeParts(engine, recipe.tree, ioCtx)
+  local resolved = resolveRecipe(recipe, ioCtx)
+  local devices = {}
+  require("jbeam/tableSchema").processTableWithSchemaDestructive(resolved.powertrain or {}, devices)
+  local deviceName, deviceData
+  for _, row in pairs(devices) do
+    -- Mods can supply prefixed combustion factories (for example Ravix's
+    -- RLS_combustionEngine); the device name is still authored by the row.
+    if type(row.type) == "string" and row.type:lower():find("combustionengine", 1, true) then
+      if deviceName then error("Multiple combustion engines require separate certification.") end
+      deviceName = row.name
+      -- powertrain.init overlays the named section onto the device row.
+      deviceData = tableMergeRecursive(deepcopy(row), resolved[deviceName] or {})
+    end
+  end
+  if not deviceData then error("No resolved combustion engine was found.") end
+  local engine = {
+    deviceName = deviceName, rating = tonumber(deviceData.maxTorqueRating),
+    declaredMaxRpm = tonumber(deviceData.maxRPM), limiterRpm = tonumber(deviceData.revLimiterRPM),
+    bestSamples = {}, bestPeakTorque = 0, bestPeakHp = 0,
+    additiveTorqueCurves = {}, multiplierTorqueCurves = {}, forcedInduction = {}
+  }
+  readBaseCurve(engine, deviceData.torque)
+  for _, key in ipairs({"torqueModIntake", "torqueModExhaust"}) do
+    local curve = normalizedCurve(deviceData[key])
+    if curve then engine.additiveTorqueCurves[#engine.additiveTorqueCurves + 1] = curve end
+  end
+  local multiplier = normalizedCurve(deviceData.torqueModMult)
+  if multiplier then engine.multiplierTorqueCurves[1] = multiplier end
+  if deviceData.hasRevLimiter == false then engine.limiterRpm = nil end
+  for _, key in ipairs({"turbocharger", "supercharger"}) do
+    local section = deviceData[key] and resolved[deviceData[key]]
+    if type(section) == "table" then engine.forcedInduction[#engine.forcedInduction + 1] = section end
+  end
   applyTorqueModifiers(engine)
   return engine
 end
@@ -258,46 +315,135 @@ local function peakTorqueRpmOf(samples, peakTorque)
   return peakTorqueRpm
 end
 
--- Reads the exact authored recipe. Values are canonical BeamNG units: Nm and mechanical horsepower. UI code performs the player's preferred conversion.
-local function analyzeRecipe(recipe, existingIoCtx)
-  if type(recipe) ~= "table" or not recipe.vehicleModel or not recipe.tree then
-    return nil, "Recipe metadata is incomplete."
+-- Hash canonical resolved inputs, including curves, boost variables and hardware IDs.
+-- Sorted keys avoid depending on Lua iteration order or JSON save ordering.
+local function contentFingerprint(engine, recipe)
+  local hash = 5381
+  local function append(value)
+    for index = 1, #value do hash = (hash * 33 + value:byte(index)) % 4294967296 end
   end
-  local vehicleDir = string.format("/vehicles/%s/", recipe.vehicleModel)
-  if not FS:directoryExists(vehicleDir) then return nil, "The source vehicle model is unavailable." end
-  local ioCtx = existingIoCtx or jbeamIO.startLoading({vehicleDir, "/vehicles/common/"})
-  if not ioCtx then return nil, "The engine JBeam could not be loaded." end
+  local function visit(value)
+    local kind = type(value)
+    append(kind .. ":")
+    if kind == "table" then
+      local keys = {}
+      for key in pairs(value) do keys[#keys + 1] = key end
+      table.sort(keys, function(left, right) return type(left) .. tostring(left) < type(right) .. tostring(right) end)
+      for _, key in ipairs(keys) do visit(key); visit(value[key]) end
+      append(";")
+    else
+      local text = kind == "number" and string.format("%.17g", value) or tostring(value)
+      append(#text .. ":" .. text)
+    end
+  end
+  visit({engine = engine, tree = recipe.tree, tuning = recipe.tuning, vehicleModel = recipe.vehicleModel})
+  return string.format("resolved-1:%08x", hash)
+end
 
-  local engine = collectEngineData(recipe, ioCtx)
-  local usedLegacy = not engine.rating and engine.legacyRating ~= nil
-  local rating = engine.rating or engine.legacyRating
-  if not rating or rating <= 0 then return nil, "This engine has no declared torque rating and is not certifiable." end
-  if #engine.bestSamples == 0 or engine.bestPeakTorque <= 0 then return nil, "This engine has no readable torque curve and is not certifiable." end
+-- Resolve once for content validation; reuse these inputs if analysis is needed.
+local function loadRecipeEngine(recipe, existingIoCtx)
+  if type(recipe) ~= "table" or not recipe.vehicleModel or not recipe.tree then
+    return nil, "Couldn't read this engine package; try re-storing the engine."
+  end
+  local ok, engine, reason = pcall(function()
+    local vehicleDir = string.format("/vehicles/%s/", recipe.vehicleModel)
+    if not FS:directoryExists(vehicleDir) then return nil, "The source vehicle mod is unavailable." end
+    local ioCtx = existingIoCtx or jbeamIO.startLoading({vehicleDir, "/vehicles/common/"})
+    if not ioCtx then return nil, "Couldn't read this engine package; try re-storing the engine." end
+    return collectEngineData(recipe, ioCtx)
+  end)
+  if not ok then
+    log("W", "engineCertification", "Engine package resolution failed: " .. tostring(engine))
+    return nil, "Couldn't read this engine package; try re-storing the engine."
+  end
+  if not engine then return nil, reason end
+  return engine
+end
+
+-- Values are canonical BeamNG units: Nm and mechanical horsepower.
+local function analyzeRecipe(recipe, existingIoCtx, preparedEngine, preparedFingerprint)
+  local engine, err = preparedEngine, nil
+  if not engine then engine, err = loadRecipeEngine(recipe, existingIoCtx) end
+  local fingerprint = preparedFingerprint or (engine and contentFingerprint(engine, recipe))
+  local function unknown(reason)
+    return {result = "unknown", status = "unknown", analysisVersion = ANALYSIS_VERSION,
+      reason = "Rating unknown. " .. reason, samples = {}, contentFingerprint = fingerprint}
+  end
+  if not engine then return unknown(err) end
+  local rating = engine.rating
+  if not rating or rating <= 0 or rating ~= rating or rating == math.huge then
+    return unknown("This engine's mod doesn't provide a usable torque rating.")
+  end
+  if #engine.bestSamples == 0 or engine.bestPeakTorque <= 0 then return unknown("This engine's mod doesn't provide a readable torque curve.") end
   local limiterRpm = engine.limiterRpm or engine.declaredMaxRpm or engine.bestSamples[#engine.bestSamples].rpm
+
+  -- A detune must remove unreachable torque, including a sample at the limiter.
+  local curve = {}
+  for _, sample in ipairs(engine.bestSamples) do curve[#curve + 1] = {rpm = sample.rpm, amount = sample.torque} end
+  local samples = {}
+  for _, sample in ipairs(engine.bestSamples) do
+    if sample.rpm < limiterRpm then samples[#samples + 1] = sample end
+  end
+  samples[#samples + 1] = {rpm = limiterRpm, torque = curveValue(curve, limiterRpm)}
+  engine.bestSamples, engine.bestPeakTorque, engine.bestPeakHp = samples, 0, 0
+  for _, sample in ipairs(samples) do
+    sample.horsepower = sample.torque * sample.rpm / HORSEPOWER_TORQUE_RPM_DIVISOR
+    engine.bestPeakTorque = math.max(engine.bestPeakTorque, sample.torque)
+    engine.bestPeakHp = math.max(engine.bestPeakHp, sample.horsepower)
+  end
 
   -- A full dyno spawn would be expensive and brittle for retail stock. Estimate the added cylinder pressure from authored boost hardware instead. This is intentionally conservative and bounded; it is used for a risk warning, not as a replacement for BeamNG's runtime powertrain simulation.
   local estimatedBoostPsi = estimateBoostPsi(engine, recipe, peakTorqueRpmOf(engine.bestSamples, engine.bestPeakTorque))
   local boostMultiplier = 1 + estimatedBoostPsi / ATMOSPHERE_PSI * BOOST_TORQUE_GAIN
   local peakTorque = engine.bestPeakTorque * boostMultiplier
   local peakHp = engine.bestPeakHp * boostMultiplier
+  for _, sample in ipairs(engine.bestSamples) do
+    sample.torque = sample.torque * boostMultiplier
+    sample.horsepower = sample.horsepower * boostMultiplier
+  end
 
-  local failed = peakTorque > rating + 0.001
-  if engine.declaredMaxRpm and limiterRpm and limiterRpm > engine.declaredMaxRpm + 1 then failed = true end
-  local scale = rating / peakTorque
+  local torqueLimit = rating * (1 + CERTIFICATION_TORQUE_TOLERANCE)
+  local failed = peakTorque > torqueLimit
+  local scale = torqueLimit / peakTorque
 
   return {
     result = failed and "failed" or "passed",
+    contentFingerprint = fingerprint,
+    reason = failed and "Estimated torque exceeds the installed engine rating (including the 1% tolerance)." or nil,
     peakHorsepower = peakHp,
     peakTorque = peakTorque,
     rating = rating,
+    torqueLimit = torqueLimit,
     torqueUtilization = peakTorque / rating,
     estimatedSafePower = peakHp * scale,
     estimatedBoostPsi = estimatedBoostPsi,
     limiterRpm = limiterRpm,
     declaredMaxRpm = engine.declaredMaxRpm,
-    usedLegacyRating = usedLegacy,
+    analysisVersion = ANALYSIS_VERSION,
+    ratingDevice = engine.deviceName,
     samples = engine.bestSamples
   }
+end
+
+-- Recompute cached outcomes without charging again or changing recipe identity.
+local function refreshAnalysis(record, recipe)
+  if not record then return record end
+  if record.analysisVersion == ANALYSIS_VERSION and validatedContent[record] then return record end
+  local engine, loadError = loadRecipeEngine(recipe)
+  local fingerprint = engine and contentFingerprint(engine, recipe)
+  validatedContent[record] = true
+  if record.analysisVersion == ANALYSIS_VERSION and fingerprint and record.contentFingerprint == fingerprint then return record end
+  local analysis, err
+  if engine then analysis, err = analyzeRecipe(recipe, nil, engine, fingerprint) else err = loadError end
+  if not analysis then
+    log("W", "engineCertification", "Engine package analysis failed: " .. tostring(err))
+    analysis = {result = "unknown", reason = "Rating unknown. Couldn't read this engine package; try re-storing the engine.",
+      samples = {}, analysisVersion = ANALYSIS_VERSION}
+  end
+  for _, key in ipairs({"rating", "torqueLimit", "peakTorque", "peakHorsepower", "torqueUtilization", "estimatedSafePower", "limiterRpm", "samples", "reason", "usedLegacyRating", "contentFingerprint"}) do record[key] = nil end
+  for key, value in pairs(analysis) do record[key] = deepcopy(value) end
+  record.status = analysis.result
+  return record
 end
 
 -- Jobs ----------------------------------------------------------------------------------------------
@@ -310,6 +456,7 @@ local function completeJob(packageId, job)
   local certification = deepcopy(job.analysis)
   certification.status = job.status
   certification.recipeSignature = job.recipeSignature
+  certification.recipe = deepcopy(job.recipe)
   certification.completedAtActive = job.completedAtActive
   certification.fee = job.fee
   certification.shopId = job.shopId
@@ -318,7 +465,8 @@ local function completeJob(packageId, job)
   guihooks.trigger("toastrMsg", {
     type = job.status == "passed" and "success" or "warning",
     title = "Engine stress test complete",
-    msg = job.status == "passed" and (job.packageName .. " passed its stress test.")
+    msg = job.status == "unknown" and (job.analysis.reason or "Rating unknown. The package was returned intact.")
+      or job.status == "passed" and (job.packageName .. " passed its stress test.")
       or (job.packageName .. " exceeded its declared stress limit.")
   })
 end
@@ -330,6 +478,9 @@ local function clearOrphanPendingCertifications()
   if not packagesModule or not packagesModule.listPackages then return end
   for _, package in ipairs(packagesModule.listPackages({ownerType = "personal"}) or {}) do
     local certification = package.engineShopCertification
+    if certification and certification.status ~= "pending" then
+      refreshAnalysis(certification, packagesModule.getRecipeFromPackage(package))
+    end
     if type(certification) == "table" and certification.status == "pending" and not jobs[tostring(package.id)] then
       package.engineShopCertification = nil
       log("W", "engineCertification", "Cleared pending stress test with no job for package " .. tostring(package.id))
@@ -340,6 +491,11 @@ end
 local function processJobs()
   if orphanCheckPending then clearOrphanPendingCertifications() end
   for packageId, job in pairs(jobs) do
+    if job.analysis and (job.analysis.analysisVersion ~= ANALYSIS_VERSION
+      or not validatedContent[job.analysis]) then
+      local package = overhaul_career_parts_engines_enginePackages.getPackage(packageId)
+      refreshAnalysis(job.analysis, package and overhaul_career_parts_engines_enginePackages.getRecipeFromPackage(package))
+    end
     if not overhaul_career_parts_engines_enginePackages.getPackage(packageId) then
       jobs[packageId] = nil
     elseif not job.completed and activeSeconds >= (tonumber(job.readyAtActive) or math.huge) then
@@ -351,7 +507,8 @@ end
 -- Why a package cannot start a stress test, or nil when it can.
 local function certificationBlocker(package, recipe)
   local prior = package.engineShopCertification
-  if prior and prior.recipeSignature == recipe.signature and (prior.status == "passed" or prior.status == "failed") then
+  if prior and prior.analysisVersion == ANALYSIS_VERSION and prior.recipeSignature == recipe.signature
+      and (not prior.recipe or recipeRules.recipesMatch(prior.recipe, recipe)) and (prior.status == "passed" or prior.status == "failed") then
     return prior.status == "passed"
       and "This exact configuration already passed its stress test."
       or "This exact configuration already failed its stress test. Change the package before testing it again."
@@ -373,18 +530,18 @@ local function startPersonalCertification(packageId, shopId)
   local blocker = certificationBlocker(package, recipe)
   if blocker then return {success = false, message = blocker} end
   local analysis, err = analyzeRecipe(recipe)
-  if not analysis then return {success = false, message = err} end
+  if not analysis or analysis.result == "unknown" then return {success = false, message = err or analysis.reason} end
   local fee = math.max(1, math.floor(freshValue * CERTIFICATION_FEE_RATE + 0.5))
   if not overhaul_career_economy_payment.pay({money = {amount = fee, canBeNegative = false}}, require("overhaul/lib/finance/metadata").tag({
     label = "Engine stress test", tags = {"engineCertification", "maintenance"}
   }, "service", {vehicleRelated = false, locationId = shopId})) then return {success = false, message = "You cannot afford the stress-test fee."} end
   jobs[packageId] = {
     packageId = packageId, packageName = package.name, shopId = tostring(shopId or ""),
-    recipeSignature = recipe.signature, fee = fee, submittedAtActive = activeSeconds, readyAtActive = activeSeconds + CERTIFICATION_SECONDS,
+    recipeSignature = recipe.signature, recipe = deepcopy(recipe), fee = fee, submittedAtActive = activeSeconds, readyAtActive = activeSeconds + CERTIFICATION_SECONDS,
     status = "pending", completed = false, analysis = analysis
   }
   overhaul_career_parts_engines_enginePackages.setEngineShopCertification(packageId, {
-    status = "pending", recipeSignature = recipe.signature, submittedAtActive = activeSeconds,
+    status = "pending", recipeSignature = recipe.signature, recipe = deepcopy(recipe), submittedAtActive = activeSeconds,
     readyAtActive = activeSeconds + CERTIFICATION_SECONDS, fee = fee, shopId = tostring(shopId or "")
   })
   return {success = true, message = string.format("Stress test started for $%d. It will finish after 60 seconds.", fee)}
@@ -429,6 +586,8 @@ end
 -- Public API ---------------------------------------------------------------------------------------
 
 M.analyzeRecipe = analyzeRecipe
+M.refreshAnalysis = refreshAnalysis
+M.analysisVersion = ANALYSIS_VERSION
 M.startPersonalCertification = startPersonalCertification
 M.getPersonalJobs = getPersonalJobs
 M.processJobs = processJobs

@@ -3,6 +3,8 @@
 local M = {}
 M.dependencies = {"overhaul_career_career"}
 
+local vehicleMap = require('overhaul/career/garage/inventory/vehicleMap')
+
 local bundles = require("overhaul/lib/business/bundles")
 
 local saveFile = "purchasedGarages.json"
@@ -40,16 +42,13 @@ function M.getVehiclesInGarage(garageId)
   return M.getStoredLocations()[garageId] or {}
 end
 
-local function isAwaitingFreight(vehicle)
-  return string.find(tostring(vehicle.location or ""), "freightPickup:", 1, true) == 1
-end
-
 local function vehicleUsesGarageCapacity(vehicle, garageId)
   if not vehicle or vehicle.takesNoInventorySpace then return false end
-  local homeGarage = isAwaitingFreight(vehicle) and vehicle.freightHomeGarageId or vehicle.location
-  if garageId then return homeGarage == garageId end
-  return not (vehicle.lastKnownLevel and vehicle.lastKnownLevel ~= getCurrentLevelIdentifier()
-    and not garageState.garageSize[tostring(homeGarage)])
+  local homeGarage = vehicleMap.homeGarage(vehicle)
+  local level, reason = vehicleMap.resolve(vehicle)
+  if reason == 'ambiguous' or (level and level ~= getCurrentLevelIdentifier()) then return false end
+  if garageId then return tostring(homeGarage) == tostring(garageId) end
+  return true
 end
 
 function M.vehicleUsesGarageCapacity(vehicle, garageId)
@@ -57,82 +56,106 @@ function M.vehicleUsesGarageCapacity(vehicle, garageId)
   return vehicleUsesGarageCapacity(vehicle, garageId)
 end
 
-local function countGarageReservations(garageId, inventoryId, includeExempt)
-  local count = 0
+-- Every capacity reader takes a fresh view of the same inventory and pending reservations.
+local function readCapacity(inventoryId, excludedPurchaseToken, forDisposal, relocatingVehicle)
+  parts.ownership.buildGarageSizes()
+  local data, unassigned = {}, 0
+  local function addGarage(garageId)
+    garageId = tostring(garageId)
+    if data[garageId] or parts.ownership.isGarageForSale(garageId) then return end
+    local capacity = garageState.garageSize[garageId]
+    if not capacity then return end
+    local garage = overhaul_world_facilities.getFacility('garage', garageId)
+    data[garageId] = {id = garageId, name = garage and garage.name or garageId, capacity = capacity, count = 0}
+  end
+  for garageId, owned in pairs(garageState.purchasedGarages) do
+    if owned then addGarage(garageId) end
+  end
+  for garageId in pairs(overhaul_career_garage_property_propertyRentals.getActiveRentals()) do addGarage(garageId) end
+  local occupancy = {}
   for id, vehicle in pairs(overhaul_career_garage_inventory.getVehicles() or {}) do
-    if id ~= inventoryId and (includeExempt or not vehicle.takesNoInventorySpace)
-        and (vehicle.location == garageId or (isAwaitingFreight(vehicle) and vehicle.freightHomeGarageId == garageId)) then
-      count = count + 1
+    if id ~= inventoryId then
+      local home = vehicleMap.homeGarage(vehicle)
+      local level, reason = vehicleMap.resolve(vehicle)
+      -- Disposal must protect every possible home of an unresolved assignment.
+      -- Purchase capacity still excludes ambiguous records through its normal filter.
+      local onMap = (forDisposal or reason ~= 'ambiguous') and (not level or level == getCurrentLevelIdentifier())
+      if home and onMap and (forDisposal or vehicleUsesGarageCapacity(vehicle, home)) then
+        home = tostring(home)
+        occupancy[home] = (occupancy[home] or 0) + 1
+      end
+      if vehicleUsesGarageCapacity(vehicle) and not data[tostring(home)] then unassigned = unassigned + 1 end
     end
   end
   local shopping = overhaul_career_market_vehicleShopping
-  if shopping and shopping.getPendingInventorySlotCount then
-    count = count + (tonumber(shopping.getPendingInventorySlotCount(nil, garageId, includeExempt)) or 0)
+  local function pending(garageId)
+    return shopping and shopping.getPendingInventorySlotCount
+      and (tonumber(shopping.getPendingInventorySlotCount(excludedPurchaseToken, garageId, forDisposal)) or 0) or 0
   end
-  return count
+  local assignedPending, overflow = 0, 0
+  for garageId, info in pairs(data) do
+    local reserved = pending(garageId)
+    assignedPending = assignedPending + reserved
+    info.count = (occupancy[garageId] or 0) + reserved
+    info.freeSlots = math.max(0, info.capacity - info.count)
+    overflow = overflow + math.max(0, info.count - info.capacity)
+  end
+  unassigned = unassigned + math.max(0, pending() - assignedPending)
+  -- Relocating an already counted local vehicle cannot increase shared storage debt.
+  if not relocatingVehicle and (unassigned > 0 or overflow > 0) then
+    -- Reserve unassigned vehicles consistently without changing their saved garage assignments.
+    local garageIds = {}
+    for garageId in pairs(data) do garageIds[#garageIds + 1] = garageId end
+    table.sort(garageIds)
+    for _, garageId in ipairs(garageIds) do
+      local info = data[garageId]
+      local reserved = math.min(unassigned, info.freeSlots)
+      info.count = info.count + reserved
+      info.freeSlots = info.freeSlots - reserved
+      unassigned = unassigned - reserved
+      -- Crowded parking still consumes paid storage elsewhere, without inventing bookings there.
+      local overflowReservation = math.min(overflow, info.freeSlots)
+      info.freeSlots = info.freeSlots - overflowReservation
+      overflow = overflow - overflowReservation
+      if unassigned == 0 and overflow == 0 then break end
+    end
+  end
+  local free = 0
+  for _, info in pairs(data) do free = free + info.freeSlots end
+  return data, free, occupancy, pending
 end
 
 function M.getGarageOccupancy(garageId)
-  return countGarageReservations(garageId, nil, true)
+  local _, _, occupancy, pending = readCapacity(nil, nil, true)
+  return (occupancy[tostring(garageId)] or 0) + pending(garageId)
 end
 
 function M.isGarageSpace(garage, inventoryId)
-  if parts.ownership.isGarageForSale(garage) then return {false, 0} end
-  if not garageState.garageSize[garage] then
-    parts.ownership.buildGarageSizes()
-    if not garageState.garageSize[garage] then return {false, 0} end
-  end
-  -- A move/collection replaces this vehicle's reservation rather than requiring a second slot.
-  local carsInGarage = countGarageReservations(garage, inventoryId)
   local incoming = inventoryId and overhaul_career_garage_inventory.getVehicles()[inventoryId]
-  return {(incoming and incoming.takesNoInventorySpace) or (garageState.garageSize[garage] - carsInGarage) > 0,
-    garageState.garageSize[garage] - carsInGarage}
+  local relocatingVehicle = incoming and vehicleMap.resolve(incoming) == getCurrentLevelIdentifier()
+    and vehicleUsesGarageCapacity(incoming)
+  local data = readCapacity(inventoryId, nil, nil, relocatingVehicle)
+  local info = data[tostring(garage)]
+  if not info then return {false, 0} end
+  -- Returning to a confirmed reservation adds no occupancy, even in older
+  -- saves already over capacity. A matching garage id alone is not proof.
+  local retainsReservation = incoming and vehicleMap.resolve(incoming) == getCurrentLevelIdentifier()
+    and vehicleUsesGarageCapacity(incoming, garage)
+  return {(incoming and incoming.takesNoInventorySpace) or retainsReservation or info.freeSlots > 0, info.freeSlots}
 end
 
 function M.getGarageCapacityData()
-  parts.ownership.buildGarageSizes()
-  local data = {}
-  for garageId, owned in pairs(garageState.purchasedGarages) do
-    if owned and not parts.ownership.isGarageForSale(garageId) then
-      local garage = overhaul_world_facilities.getFacility("garage", garageId)
-      local capacity = garageState.garageSize[tostring(garageId)]
-      if not capacity and garage and garage.capacity then
-        capacity = math.ceil(garage.capacity / (parts.ownership.isHardcoreMode() and 2 or 1))
-      end
-      data[tostring(garageId)] = {
-        id = garageId,
-        name = garage and garage.name or tostring(garageId),
-        capacity = capacity or 0,
-        count = countGarageReservations(garageId),
-      }
-    end
+  local data = readCapacity()
+  -- Delivery offers owned garages; rentals still participate in storage and the map total.
+  for garageId in pairs(data) do
+    if not garageState.purchasedGarages[garageId] then data[garageId] = nil end
   end
   return data
 end
 
 function M.getFreeSlots(excludedPurchaseToken)
-  parts.ownership.buildGarageSizes()
-  local totalCapacity = 0
-  for garage, owned in pairs(garageState.purchasedGarages) do
-    if owned and not parts.ownership.isGarageForSale(garage) then
-      totalCapacity = totalCapacity + (garageState.garageSize[tostring(garage)] or 0)
-    end
-  end
-  for garageId in pairs(overhaul_career_garage_property_propertyRentals.getActiveRentals()) do
-    if not garageState.purchasedGarages[garageId] and not parts.ownership.isGarageForSale(garageId) then
-      totalCapacity = totalCapacity + (garageState.garageSize[tostring(garageId)] or 0)
-    end
-  end
-  -- Count inventory once, regardless of its virtual pickup or legacy location. Do not
-  -- discard overflow in one garage while advertising another garage's empty slots.
-  for _, vehicle in pairs(overhaul_career_garage_inventory.getVehicles() or {}) do
-    if vehicleUsesGarageCapacity(vehicle) then totalCapacity = totalCapacity - 1 end
-  end
-  local shopping = overhaul_career_market_vehicleShopping
-  if shopping and shopping.getPendingInventorySlotCount then
-    totalCapacity = totalCapacity - (tonumber(shopping.getPendingInventorySlotCount(excludedPurchaseToken)) or 0)
-  end
-  return math.max(0, totalCapacity)
+  local _, free = readCapacity(nil, excludedPurchaseToken)
+  return free
 end
 
 function M.getGarageAvailabilityReason()

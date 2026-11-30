@@ -480,7 +480,7 @@ end
 -- One payout carries money and XP together so the wallet sees a single change. The comp can never
 -- be negative, which the reason records for ledger consumers.
 local function payBurnoutComp(moneyAmount, xpAmount, display)
-  overhaul_career_economy_payment.payout(require("overhaul/lib/finance/metadata").tagPayout({
+  return overhaul_career_economy_payment.payout(require("overhaul/lib/finance/metadata").tagPayout({
     amount = moneyAmount,
     xp = xpAmount and { [XP_ATTRIBUTE_KEY] = xpAmount } or nil,
     label = display.label,
@@ -500,6 +500,7 @@ local function notifyBurnoutCompleted(result)
     disciplineIds = { "burnout" },
     rawTypes = { "burnout" },
     finishTime = result.elapsed,
+    historyPrize = result.historyPrize or 0,
     vehicleId = result.vehId,
     vehicleModel = overhaul_events_fre_race.getCurrentVehicleModel(result.vehId),
     invalidLap = false,
@@ -539,10 +540,11 @@ local function recordResult(vehId, summary)
     local moneyAmount = (result.moneyAwarded or 0) > 0 and result.moneyAwarded or nil
     local xpAmount = result.xpAwarded > 0 and result.xpAwarded or nil
     if (moneyAmount or xpAmount) and overhaul_career_economy_payment then
-      payBurnoutComp(moneyAmount, xpAmount, {
+      local accepted = payBurnoutComp(moneyAmount, xpAmount, {
         label = result.isBest and "Burnout Comp — New Best!" or "Burnout Comp",
         tags = { "gameplay", "burnout", "fre", "reward" },
       })
+      result.historyPrize = accepted == true and moneyAmount or 0
       if overhaul_career_saveSystem then require("overhaul/lib/save/store").request("burnout:recordResult") end
     end
   elseif result.xpAwarded > 0 and overhaul_career_economy_payment then

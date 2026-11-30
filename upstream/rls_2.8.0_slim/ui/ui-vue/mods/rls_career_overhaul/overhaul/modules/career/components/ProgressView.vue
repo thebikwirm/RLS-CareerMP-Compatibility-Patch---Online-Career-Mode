@@ -19,14 +19,16 @@
             <div class="branch-background" :style="getIconBackgroundStyle(skillInfo.color)"></div>
             <BngIcon :type="icons[skillInfo.unlocked ? skillInfo.icon : 'lockClosed']" class="assembly-icon large" />
           </div>
-          <BranchSkillProgressBar
-            class="main-stat-progress-bar skill-progress-bar"
-            :skill="skillInfo"
-            :showLevel="false"
-            mode="with-value-label"
-            :showLockedIcon="true"
-            :isMainProgress="true"
-          />
+          <div class="skill-progress">
+            <BranchSkillProgressBar
+              class="main-stat-progress-bar skill-progress-bar"
+              :skill="skillInfo"
+              :showLevel="false"
+              :showLockedIcon="true"
+              :isMainProgress="true"
+            />
+            <div class="skill-progress-caption">{{ skillCaption }}</div>
+          </div>
         </div>
         <div class="reward-multiplier" v-if="skillInfo.rewardMultiplier">
           <div class="reward-multiplier-label">
@@ -71,8 +73,10 @@ import { vBngBlur, vBngUiNavScroll } from "@/common/directives"
 import CareerStatus from "./careerStatus.vue"
 import BranchSkillProgressBar from "@/modules/career/components/progress/BranchSkillProgressBar.vue"
 import { getIconBackgroundStyle } from "@/utils/colorUtils"
+import { $translate } from "@/services/translation"
+import { computed } from "vue"
 
-defineProps({
+const props = defineProps({
   skillInfo: {
     type: Object,
     default: null
@@ -96,6 +100,18 @@ defineProps({
 })
 
 const emit = defineEmits(['breadcrumb-click', 'breadcrumb-back', 'skill-click'])
+
+// The stock bar prints raw XP ("5789366 XP"); this caption groups the digits and keeps the stock wording.
+const skillCaption = computed(() => {
+  const skill = props.skillInfo
+  if (!skill) return ""
+  if (!skill.unlocked && skill.lockedReason) return $translate.contextTranslate(skill.lockedReason.label || "ui.career.locked")
+  if (skill.isInDevelopment) return $translate.contextTranslate("ui.career.inDevelopment")
+  if (!skill.unlocked) return $translate.contextTranslate("ui.career.locked")
+  if (skill.isMaxLevel || skill.showProgressAsStars) return ""
+  const xp = Intl.NumberFormat().format(Math.floor(Number(skill.value) || 0))
+  return $translate.contextTranslate({ txt: "ui.career.justXP", context: { cur: xp } })
+})
 
 const handleBreadcrumbClick = (item) => {
   emit('breadcrumb-click', item)
@@ -133,15 +149,17 @@ $fontsize: 1rem;
 .progress-view-page {
   display: flex;
   flex-direction: column;
-  flex: 1 1 auto;
-  align-self: stretch;
+  // Fits its cards and scrolls only when they outgrow the screen; a full-height panel left an empty block.
+  flex: 0 1 auto;
+  align-self: flex-start;
   margin-right: auto;
   background: rgba(0, 0, 0, 0.6);
   border-radius: var(--bng-corners-2);
   width: 100%;
   max-width: 76rem;
   position: relative;
-  height: 100%;
+  min-height: 0;
+  max-height: 100%;
   overflow: hidden;
 
   &::before {
@@ -242,7 +260,7 @@ $fontsize: 1rem;
   }
 }
 .progress-view-scrollable {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -263,11 +281,26 @@ $fontsize: 1rem;
   box-sizing: border-box;
   align-items: center;
 
-  .skill-progress-bar {
+  .skill-progress {
     flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .skill-progress-bar {
     :deep(.header) {
       font-size: 2rem;
     }
+  }
+
+  .skill-progress-caption {
+    // Keeps the row height when the caption is empty (max level), like the stock zero-width space.
+    min-height: 1.2em;
+    padding-right: 0.25rem;
+    font-size: 0.8rem;
+    font-weight: 600;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
   }
 }
 .reward-multiplier {

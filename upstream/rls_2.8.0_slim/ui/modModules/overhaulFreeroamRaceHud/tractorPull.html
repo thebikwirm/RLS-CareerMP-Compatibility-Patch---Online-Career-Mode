@@ -1,10 +1,14 @@
+<!-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul ; additional permission: licenses/RLS-BeamNG-Permission.txt
+     Copyright (C) RLS Modding
+     SPDX-License-Identifier: AGPL-3.0-only -->
+
 <link rel="stylesheet" href="/ui/modModules/overhaulFreeroamRaceHud/tractorPull.css">
 
 <div class="tp-root" ng-if="visible" ng-class="'tp-mode-' + mode">
   <section class="tp-card" ng-if="mode === 'select'" overhaul-popup="cancel()">
     <header>
       <div>
-        <div class="tp-kicker">FRE · SPEED</div>
+        <div class="tp-kicker">FRE SPEED EVENT</div>
         <h2>{{payload.title}}</h2>
         <p>{{number(payload.trackDistanceFeet, 0)}} ft pulling lane</p>
       </div>

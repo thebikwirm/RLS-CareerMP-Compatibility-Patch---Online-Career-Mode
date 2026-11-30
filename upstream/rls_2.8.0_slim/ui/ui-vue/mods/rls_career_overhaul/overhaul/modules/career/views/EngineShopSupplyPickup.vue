@@ -1,3 +1,7 @@
+<!-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul ; additional permission: licenses/RLS-BeamNG-Permission.txt
+     Copyright (C) RLS Modding
+     SPDX-License-Identifier: AGPL-3.0-only -->
+
 <!-- Engine Materials Pickup, house style (same data, events and Lua calls as before).
      Order: where you are -> what's waiting and what it costs -> how much to take this trip ->
      which parked vehicles it goes into -> Back / Load. Orange only on Load. -->
@@ -10,15 +14,16 @@
           <span v-if="ready" class="hd-status" :class="data.maximumLoad > 0 ? 'ready' : 'warn'">{{ data.maximumLoad > 0 ? 'Ready to load' : 'Waiting' }}</span>
         </BngCardHeading>
         <div class="card-content" v-bng-ui-nav-scroll>
-          <div class="hero">
-            <img v-if="data.facilityPreview" :src="data.facilityPreview" alt="" />
+          <!-- after the data arrives; no picture of its own: name and line only, no empty banner -->
+          <div v-if="ready" class="hero" :class="{ 'text-only': !heroPicture }">
+            <img v-if="heroPicture" :src="heroPicture" alt="" @error="onHeroPictureError" />
             <div class="hero-copy">
               <strong>{{ data.facilityName || 'Supplier' }}</strong>
               <span>Raw material paid for by {{ data.businessName || 'the engine shop' }}</span>
             </div>
           </div>
 
-          <section v-if="!ready" class="block"><p class="muted">Checking nearby freight capacity…</p></section>
+          <section v-if="!ready" class="block"><HouseLoader :label="$translate.instant('ui.career.vehicleShopping.pleaseWait')" /></section>
           <template v-else>
             <!-- what's waiting -->
             <div class="summary">
@@ -118,16 +123,19 @@
 </template>
 
 <script setup>
+import { $translate } from "@/services/translation"
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { lua, useBridge } from '@/bridge'
 import { BngCard, BngCardHeading, BngIcon, icons } from '@/common/components/base'
-import { HouseButton, HouseSlider } from '../components/house/index.js'
+import { HouseLoader, HouseButton, HouseSlider } from '../components/house/index.js'
 import { vBngBlur, vBngOnUiNav, vBngUiNavScroll } from '@/common/directives'
 import { useUINavScope } from '@/services/uiNav'
 import { refocusIfLost } from '../composables/useScreenEntryFocus'
+import { useFacilityPicture } from '../composables/useFacilityPicture'
 useUINavScope('engineShopSupplyPickup')
 const { events } = useBridge()
 const data = reactive({available:false,equipment:[],maximumLoad:0,paidAtSupplier:0,vehicleCapacity:0,facilityName:'',facilityPreview:''})
+const { picture: heroPicture, onPictureError: onHeroPictureError } = useFacilityPicture(() => data.facilityPreview)
 
 // One card per vehicle; its cargo containers are listed inside the card.
 const vehicles = computed(() => {

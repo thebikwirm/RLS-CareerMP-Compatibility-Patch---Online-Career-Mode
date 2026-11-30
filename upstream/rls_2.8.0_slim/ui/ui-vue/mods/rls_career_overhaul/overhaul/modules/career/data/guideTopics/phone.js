@@ -1,3 +1,7 @@
+// RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul ; additional permission: licenses/RLS-BeamNG-Permission.txt
+// Copyright (C) RLS Modding
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Private phone walkthroughs retain the guide's topic order.
 export const phoneTopics = [
   {
@@ -123,6 +127,7 @@ export const phoneTopics = [
         body: [
           'Notification settings live here instead of inside individual job or finance apps.',
           'Turn down channels you do not care about so important job and payment alerts stay visible.',
+          'Drag down from the top of the phone to open the Notification Center, where notifications from this session wait, grouped by app, until you open or clear them.',
         ],
       },
     ],

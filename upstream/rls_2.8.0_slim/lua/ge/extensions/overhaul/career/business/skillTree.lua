@@ -1,5 +1,9 @@
 -- Business skill-tree definitions, saved progress, upgrade purchases and computer payloads.
 -- Read saved progress, costs, prerequisites, layout, purchases, liquidation, UI payloads, tabs, then game hooks and API.
+local recordUpgrade = require("overhaul/lib/progression/logbookFeed").register("overhaul.businessUpgraded", {
+  title = "Business upgraded", label = "Business", icon = "wrench"
+}, "career/business/skillTree.lua")
+
 local capabilities = require("overhaul/lib/platform/capabilities")
 local M = {}
 M.dependencies = {"overhaul_career_career"}
@@ -594,6 +598,9 @@ local function purchaseUpgrade(businessType, businessId, treeId, nodeId)
   end
 
   setNodeProgress(businessId, treeId, nodeId, currentLevel + 1)
+  recordUpgrade({name = node.title or node.name or node.label or nodeId,
+    facts = {{label = "Upgrade", value = node.title or node.name or node.label or nodeId},
+      {label = "Level", value = currentLevel + 1}}, money = -cost})
   Engine.Audio.playOnce('AudioGui', 'event:>UI>Career>Buy_01')
   gameplay_rawPois.clear()
   overhaul_ui_recoveryPrompt.addTowingButtons()

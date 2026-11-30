@@ -1,8 +1,17 @@
 -- Garage ownership, grants, discovery and save files; state comes from garageManager.
 -- Read save/cooldown helpers, acquisition and starter rules, capacity setup, then lifecycle and exports.
+local recordDiscovery = require("overhaul/lib/progression/logbookFeed").register("overhaul.garageDiscovered", {
+  title = "Garage discovered", label = "Discovery", icon = "garage01"
+}, "career/garage/garageManager/ownership.lua")
+
+local recordPurchase = require("overhaul/lib/progression/logbookFeed").register("overhaul.propertyPurchased", {
+  title = "Property purchased", label = "Property", icon = "garage01"
+}, "career/garage/garageManager/ownership.lua")
+
 local saveStore = require("overhaul/lib/save/store")
 local ensureDir = require("overhaul/lib/save/ensureDir")
 local levelData = require("overhaul/lib/world/levelData")
+local vehicleMap = require("overhaul/career/garage/inventory/vehicleMap")
 
 -- Config ------------------------------------------------------------------------------------------
 
@@ -222,7 +231,7 @@ local function installAcquisitionRules(inputs, helpers)
       acquisitionType = amountPaid > 0 and "purchase" or "grant"
     end
     if acquisitionType ~= "grant" and amountPaid <= 0 then acquisitionType = "grant" end
-    return { type = acquisitionType, amountPaid = amountPaid }
+    return { type = acquisitionType, amountPaid = amountPaid, level = acquisition.level }
   end
 
   function helpers.setGarageAcquisition(garageId, acquisition)
@@ -485,11 +494,20 @@ local function installGarageSetup(inputs, helpers)
       log("D", LOG_TAG, "Ignoring purchase of non-purchasable facility: " .. tostring(garageId))
       return
     end
+    local wasOwned = inputs.state.purchasedGarages[garageId]
     log("I", LOG_TAG, "Adding purchased garage: " .. garageId)
     inputs.state.purchasedGarages[garageId] = true
     inputs.state.discoveredGarages[garageId] = true
     helpers.clearRelinquishedGrant(garageId)
     helpers.setGarageAcquisition(garageId, acquisition)
+    local acquisitionState = inputs.state.garageAcquisitions[garageId]
+    acquisitionState.level = acquisitionState.level or getCurrentLevelIdentifier()
+    if not wasOwned and acquisition and (acquisition.type == "purchase" or acquisition.type == "finance") then
+      local garage = helpers.getGarageFacilityQuiet(garageId)
+      recordPurchase({name = garage and garage.name or tostring(garageId),
+        detail = (garage and garage.name or tostring(garageId)) .. (acquisition.type == "finance" and " / Financed property value" or " / Property purchase including closing costs"),
+        money = -(tonumber(acquisition.historyAmountPaid or acquisition.amountPaid) or 0)})
+    end
     helpers.reloadRecoveryPrompt()
     helpers.buildGarageSizes()
   end
@@ -497,9 +515,12 @@ local function installGarageSetup(inputs, helpers)
   function helpers.addDiscoveredGarage(garageId)
     if inputs.state.discoveredGarages[garageId] then return end
     local garage = helpers.getGarageFacilityQuiet(garageId)
+    recordDiscovery({name = garage and garage.name or tostring(garageId),
+      receipt = tostring(getCurrentLevelIdentifier()) .. ":" .. tostring(garageId)})
     if garage and garage.defaultPrice == 0 and not garage.notPurchasable and not helpers.isRelinquishedGrant(garageId) then
       inputs.state.purchasedGarages[garageId] = true
       helpers.setGarageAcquisition(garageId, helpers.newGrant())
+      inputs.state.garageAcquisitions[garageId].level = getCurrentLevelIdentifier()
     end
     inputs.state.discoveredGarages[garageId] = true
     helpers.reloadRecoveryPrompt()
@@ -546,7 +567,8 @@ local function installGarageSetup(inputs, helpers)
       local location = vehicle.location
       local locationOnCurrentMap = location and getFacilityIfExists("garage", location)
       local pending = overhaul_career_garage_inventory.isVehiclePendingTravel
-      local lastSeenElsewhere = vehicle.lastKnownLevel and vehicle.lastKnownLevel ~= levelName
+      local vehicleLevel, reason = vehicleMap.resolve(vehicle)
+      local lastSeenElsewhere = reason == "ambiguous" or (vehicleLevel and vehicleLevel ~= levelName)
       local parkedHere = vehicle.worldPosition and vehicle.worldPosition.level == levelName
       if not location and vehicle.lastKnownLevel == levelName and not parkedHere and not (pending and pending(id)) then
         -- An unlocated record without local evidence cannot safely claim storage on this map.

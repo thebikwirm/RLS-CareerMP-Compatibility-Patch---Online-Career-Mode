@@ -27,4 +27,8 @@ function M.register(provider, kind, id, spec)
   if not method or type(provider[method]) ~= 'function' then return unavailable() end
   return provider[method](provider, id, spec)
 end
+-- A detached registry must not keep provider closures alive through require's cache.
+function M.releaseDetached(current)
+  if current ~= registry then registry, owner = nil, nil end
+end
 return M

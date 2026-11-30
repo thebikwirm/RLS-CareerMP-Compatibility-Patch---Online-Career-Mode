@@ -1,3 +1,10 @@
+-- This Source Code Form is subject to the terms of the bCDDL, v. 1.1.
+-- If a copy of the bCDDL was not distributed with this
+-- file, You can obtain one at http://beamng.com/bCDDL-1.1.txt
+
+-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul
+-- RLS modifications: Copyright (C) RLS Modding
+
 -- Profile read models for the pause and select screens: BeamXP levels, the profile skill rows and the
 -- save-derived figures on the profile cards. These only read; nothing here writes a save.
 local M = {}
@@ -157,12 +164,13 @@ end
 -- One profile row: level and progress from the value, with the branch's icon and colour when the catalog has them.
 local function menuSkillRow(skill, value, includeMaxLevel)
   local level, curProg, needNext = levelFromThresholds(value, skill.thresholds)
-  local icon, color = skill.icon, skill.color
+  local icon, color, accentColor = skill.icon, skill.color, nil
   local branch = overhaul_career_progression_skills.getBranchById(skill.attributeKey)
     or overhaul_career_progression_skills.getBranchByPath(skill.attributeKey)
   if type(branch) == "table" then
     if branch.icon then icon = branch.icon end
     if branch.color then color = branch.color end
+    accentColor = branch.accentColor
   end
   local row = {
     id = skill.id,
@@ -176,7 +184,10 @@ local function menuSkillRow(skill, value, includeMaxLevel)
     neededForNext = needNext,
     levelLabel = {txt = "ui.career.lvlLabel", context = {lvl = level}},
   }
-  if includeMaxLevel then row.maxLevel = level >= #skill.thresholds end
+  if includeMaxLevel then
+    row.maxLevel = level >= #skill.thresholds
+    row.accentColor = accentColor
+  end
   return row
 end
 

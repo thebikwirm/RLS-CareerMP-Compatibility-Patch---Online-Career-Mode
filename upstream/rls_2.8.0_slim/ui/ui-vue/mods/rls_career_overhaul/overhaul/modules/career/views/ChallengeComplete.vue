@@ -1,7 +1,11 @@
+<!-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul ; additional permission: licenses/RLS-BeamNG-Permission.txt
+     Copyright (C) RLS Modding
+     SPDX-License-Identifier: AGPL-3.0-only -->
+
 <template>
   <!-- no scope on this screen: A on the focused Continue, or B / Start, continue -->
   <div class="cc-overlay" v-bng-on-ui-nav:back,menu="onNavContinue">
-    <div class="cc-modal" @click.stop>
+    <div class="rls-house cc-modal" @click.stop>
       <div class="cc-header">
         <div class="cc-title">{{ name }}</div>
         <div class="cc-sub">{{ winConditionName }}</div>
@@ -42,12 +46,21 @@
               <div class="cc-key">Starting Loan</div>
               <div class="cc-val">
                 <span v-if="loans && loans.amount"
-                  ><BngIcon class="cur" :type="icons.beamCurrency" />{{ formatCurrency(loans.amount) }} @
-                  {{ toPercent(loans.interest) }} • {{ loans.payments }} payments</span
+                  ><BngIcon class="cur" :type="icons.beamCurrency" />{{ formatCurrency(loans.amount) }}</span
                 >
                 <span v-else>None</span>
               </div>
             </div>
+            <template v-if="loans && loans.amount">
+              <div class="cc-kv">
+                <div class="cc-key">Loan Interest</div>
+                <div class="cc-val">{{ toPercent(loans.interest) }}</div>
+              </div>
+              <div class="cc-kv">
+                <div class="cc-key">Loan Payments</div>
+                <div class="cc-val">{{ loans.payments }}</div>
+              </div>
+            </template>
           </div>
         </div>
 
@@ -79,9 +92,7 @@
       </div>
 
       <div class="cc-footer">
-        <button ref="continueButton" class="cc-primary" bng-nav-item @click="onContinue">
-          <BngBinding class="cc-glyph" ui-event="ok" controller track-ignore />Continue
-        </button>
+        <HouseButton ref="continueButton" variant="primary" binding="ok" @click="onContinue">Continue</HouseButton>
       </div>
     </div>
   </div>
@@ -93,9 +104,10 @@ import { reportUiFailure } from "../utils/safeLua"
 import { onMounted, onBeforeUnmount, ref } from "vue";
 import { useEvents } from "@/services/events";
 import { lua } from "@/bridge";
-import { BngIcon, BngBinding, icons } from "@/common/components/base";
+import { BngIcon, icons } from "@/common/components/base";
 import { vBngOnUiNav } from "@/common/directives";
 import { refocusIfLost } from "../composables/useScreenEntryFocus";
+import HouseButton from "../components/house/HouseButton.vue";
 
 const events = useEvents();
 
@@ -199,7 +211,7 @@ onMounted(() => {
   }, 1000);
 
   // controller entry: the only action (no scope here, so nothing would be focused)
-  refocusIfLost(() => continueButton.value);
+  refocusIfLost(() => continueButton.value?.$el);
 });
 
 onBeforeUnmount(() => {
@@ -208,6 +220,8 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped lang="scss">
+@use "@/styles/rls_career_overhaul/modules/career/styles/rlsHouse.scss" as *;
+
 .cc-overlay {
   // scaled unit: the screen keeps the same share of the display at 720p..4K (rem/px-sized it shrank at 1440p),
   // still following the player's UI scale
@@ -224,13 +238,11 @@ onBeforeUnmount(() => {
 }
 
 .cc-modal {
-  width: min(calc(56 * var(--rls-u, 1rem)), calc(100% - calc(2 * var(--rls-u, 1rem))));
-  background: rgba(15, 23, 42, 0.98);
-  border: 1px solid rgba(71, 85, 105, 0.6);
-  border-radius: 16px;
-  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6);
-  color: #fff;
-  padding: var(--rls-u, 1rem);
+  width: min(56em, calc(100% - 2em));
+  padding: 1.1em;
+  border-radius: var(--radius-control);
+  background: #1a1a1c;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 18px 40px rgba(0, 0, 0, 0.55);
 }
 
 .cc-header {
@@ -238,38 +250,43 @@ onBeforeUnmount(() => {
 }
 
 .cc-title {
-  font-size: calc(1.8 * var(--rls-u, 1rem));
+  font-size: 1.8em;
   font-weight: 700;
+  line-height: 1.2;
 }
 
 .cc-sub {
-  opacity: 0.9;
-  margin-top: calc(0.25 * var(--rls-u, 1rem));
+  margin-top: 0.25em;
+  color: var(--muted);
+  font-weight: 600;
 }
 
 .cc-body {
-  margin-top: calc(0.75 * var(--rls-u, 1rem));
+  margin-top: 0.75em;
   display: flex;
   flex-direction: column;
-  gap: calc(0.75 * var(--rls-u, 1rem));
+  gap: var(--space-3);
 }
 
 .cc-section {
-  background: rgba(30, 41, 59, 0.6);
-  border: 1px solid rgba(100, 116, 139, 0.35);
-  border-radius: 12px;
-  padding: calc(0.75 * var(--rls-u, 1rem));
+  padding: var(--inset);
+  border-radius: var(--radius-panel);
+  background: var(--panel);
 }
 
 .cc-section-title {
-  font-weight: 600;
-  margin-bottom: calc(0.5 * var(--rls-u, 1rem));
+  margin-bottom: 0.5em;
+  color: var(--faint);
+  font-size: 0.78em;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
 .cc-grid2 {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: calc(0.5 * var(--rls-u, 1rem)) var(--rls-u, 1rem);
+  gap: 0.5em 1em;
 }
 
 .cc-kv {
@@ -278,12 +295,12 @@ onBeforeUnmount(() => {
   // instead of squeezing the label into two lines
   grid-template-columns: auto minmax(0, 1fr);
   min-width: 0;
-  gap: calc(0.5 * var(--rls-u, 1rem));
+  gap: 0.5em;
   align-items: center;
 }
 
 .cc-key {
-  color: #cbd5e1;
+  color: var(--muted);
   white-space: nowrap;
 }
 
@@ -297,36 +314,10 @@ onBeforeUnmount(() => {
 .cc-footer {
   display: flex;
   justify-content: flex-end;
-  margin-top: calc(0.75 * var(--rls-u, 1rem));
-}
-
-// keyboard / controller focus: the house ring (rlsHouse --focus values) on a positioned button, with
-// the game's ::before frame hidden
-.cc-primary {
-  position: relative;
-  &.focus-visible {
-    outline: none;
-    box-shadow:
-      0 0 0 1.5px rgba(14, 14, 16, 0.95),
-      0 0 0 3.5px var(--bng-orange-b400, #ff6600),
-      0 0 0.9em -0.15em rgba(255, 102, 0, 0.55);
+  margin-top: 0.75em;
+  > :deep(.house-button) {
+    min-width: 6.5em;
   }
-  &.focus-visible::before {
-    display: none !important;
-  }
-}
-.cc-glyph {
-  margin-right: 0.4em;
-  vertical-align: middle;
-}
-
-.cc-primary {
-  background: linear-gradient(90deg, #2563eb, #1d4ed8);
-  border: 0;
-  color: #fff;
-  padding: calc(0.6 * var(--rls-u, 1rem)) var(--rls-u, 1rem);
-  border-radius: 8px;
-  cursor: pointer;
 }
 
 /* Game currency glyph before amounts; inherits colour/size. */

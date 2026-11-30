@@ -1,3 +1,7 @@
+<!-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul ; additional permission: licenses/RLS-BeamNG-Permission.txt
+     Copyright (C) RLS Modding
+     SPDX-License-Identifier: AGPL-3.0-only -->
+
 <!--
   Map of components/ChallengeDropdown.vue
   Challenge picker owns open state, search, selection and keyboard focus.
@@ -5,7 +9,7 @@
   Scoped styling stays beside the picker so the teleported menu uses the same rules.
 -->
 <template>
-    <div ref="rootRef" class="cd-root" :class="{ 'cd-root--open': open && inline }">
+    <div ref="rootRef" class="rls-house cd-root" :class="{ 'cd-root--open': open && inline }">
         <button ref="triggerRef" type="button" class="cd-trigger" @click.stop="toggle" @mousedown.stop>
             <div class="cd-left">
                 <div class="cd-icon" :class="selectedChallenge ? 'cd-icon-selected' : 'cd-icon-default'" />
@@ -30,7 +34,7 @@
             <div
                 v-if="open"
                 ref="menuPanelRef"
-                class="cd-content"
+                class="rls-house cd-content"
                 :class="{ 'cd-fixed': !inline, 'cd-inline': inline }"
                 :style="inline ? undefined : fixedStyle"
                 v-bng-scoped-nav="{ activateOnMount: true, trapPolicy: 'always', autoFocusDelay: 0, canDeactivate: () => (closeList(), false) }"
@@ -85,18 +89,18 @@
                             </template>
                         </div>
                     </div>
-                    <button class="cd-info" @click.stop="openDetails(c)" @mousedown.stop>i</button>
+                    <button :aria-label="`Information about ${c.name}`" bng-nav-item class="cd-info" @click.stop="openDetails(c)" @mousedown.stop>i</button>
                 </div>
             </div>
         </teleport>
 
         <teleport to="body">
             <ChallengeDetailModal v-if="detailOpen" :open="detailOpen" :challenge="detailChallenge" :editorData="editorData"
-                @close="closeDetail" @select="selectFromModal" 
+                @close="closeDetail" @select="selectFromModal"
                 @edit="onEditChallenge" @delete="onDeleteChallenge" />
         </teleport>
         <teleport to="body">
-            <ChallengeCreateModal v-if="createOpen" :key="'create-challenge'" :open="createOpen" :editorData="editorData" 
+            <ChallengeCreateModal v-if="createOpen" :key="'create-challenge'" :open="createOpen" :editorData="editorData"
                 :editChallengeData="editChallengeData"
                 :editChallengeId="editChallengeId"
                 @close="closeCreate"
@@ -251,7 +255,7 @@ async function fetchChallenges() {
         await acquireScope(lua, 'profiles.challengeModes')
 
         let data = null
-        
+
         if (lua.overhaul_career_challengeModes.getChallengeDropdownDataLight) {
             try {
                 data = await lua.overhaul_career_challengeModes.getChallengeDropdownDataLight()
@@ -259,7 +263,7 @@ async function fetchChallenges() {
                 reportFailure('ChallengeDropdown: light fetch failed, using fallback', err)
             }
         }
-        
+
         const lightList = asLuaArray(data?.challenges)
         if (lightList.length > 0) {
             editorData.value = (data.editorData && typeof data.editorData === 'object') ? data.editorData : {}
@@ -288,11 +292,11 @@ async function fetchChallenges() {
 
 function handleChallengeCreated(payload) {
     if (!payload || !payload.id) return
-    
+
     const existing = challenges.value.findIndex(c => c.id === payload.id)
     const mapped = mapStoryChallengeEntry(payload)
     if (!mapped) return
-    
+
     if (existing >= 0) {
         challenges.value[existing] = mapped
     } else {
@@ -323,30 +327,30 @@ onBeforeUnmount(() => {
     events.off('challengeCreated', handleChallengeCreated)
 })
 
-function select(c) { 
+function select(c) {
     emit('update:modelValue', c.id)
     open.value = false
     refocusTrigger()
 }
-function clear() { 
+function clear() {
     emit('update:modelValue', null)
     open.value = false
     refocusTrigger()
 }
-function openDetails(c) { 
+function openDetails(c) {
     detailChallenge.value = c
     detailOpen.value = true
     open.value = false
 }
 function selectFromModal() { if (detailChallenge.value) { select(detailChallenge.value); detailOpen.value = false; detailChallenge.value = null } }
-function openCreate(e) { 
+function openCreate(e) {
     if (e) {
         e.preventDefault()
         e.stopPropagation()
     }
     createOpen.value = true
 }
-function onCreated(challengeId) { 
+function onCreated(challengeId) {
     // The challengeCreated guihook handles adding to the list
     // We just need to select the new challenge
     if (challengeId) {
@@ -381,6 +385,7 @@ defineExpose({
 </script>
 
 <style scoped lang="scss">
+@use "@/styles/rls_career_overhaul/modules/career/styles/rlsHouse.scss" as *;
 @use "@/styles/modules/mixins" as *;
 
 .cd-root {
@@ -396,8 +401,8 @@ defineExpose({
     display: flex;
     align-items: center;
     justify-content: space-between;
-    background: rgba(30, 41, 59, 0.9);
-    border: 1px solid rgba(71, 85, 105, 0.5);
+    background: var(--panel-2);
+    border: 1px solid var(--panel-2);
     color: #fff;
     padding: 0.75em;
     border-radius: 10px;
@@ -423,7 +428,7 @@ defineExpose({
 }
 
 .cd-icon-selected {
-    background: rgba(59, 130, 246, 0.25);
+    background: var(--panel-2);
 }
 
 .cd-labels {
@@ -486,9 +491,9 @@ defineExpose({
 }
 
 .cd-badge-local {
-    color: #60a5fa;
-    border-color: rgba(96, 165, 250, 0.5);
-    background: rgba(96, 165, 250, 0.15);
+    color: var(--muted);
+    border-color: var(--panel-2);
+    background: var(--panel-2);
 }
 
 .cd-chevron {
@@ -501,24 +506,24 @@ defineExpose({
     margin-top: 0.5em;
     width: 100%;
     left: 0;
-    background: rgba(15, 23, 42, 0.98);
-    border: 1px solid rgba(71, 85, 105, 0.6);
+    background: #1a1a1c;
+    border: 1px solid var(--panel-2);
     border-radius: 10px;
     padding: 0.25em;
     box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
     max-height: 28em;
     overflow: auto;
     scrollbar-width: thin;
-    scrollbar-color: rgba(255, 122, 26, 0.75) rgba(100, 116, 139, 0.2);
+    scrollbar-color: rgba(255, 122, 26, 0.75) var(--line);
     font-size: calc-ui-rem();
 }
 
 .cd-content::-webkit-scrollbar { width: 10px; }
-.cd-content::-webkit-scrollbar-track { background: rgba(100, 116, 139, 0.2); border-radius: 10px; }
+.cd-content::-webkit-scrollbar-track { background: var(--line); border-radius: 10px; }
 .cd-content::-webkit-scrollbar-thumb {
     background-image: linear-gradient(180deg, #ff7a1a, #e85f00);
     border-radius: 10px;
-    border: 2px solid rgba(15, 23, 42, 0.98);
+    border: 2px solid #1a1a1c;
 }
 .cd-content::-webkit-scrollbar-thumb:hover {
     background-image: linear-gradient(180deg, #ff8a2a, #f86f10);
@@ -545,7 +550,7 @@ defineExpose({
 }
 
 .cd-bullet {
-    color: #94a3b8;
+    color: var(--faint);
     font-size: 0.72em;
     line-height: 1.35;
 
@@ -568,7 +573,7 @@ defineExpose({
 
 .cd-item:hover,
 .cd-item:focus {
-    background: rgba(30, 41, 59, 0.6);
+    background: var(--panel-2);
     outline: none;
 }
 
@@ -587,7 +592,7 @@ defineExpose({
     max-height: 1.625em;
     flex-shrink: 0;
     border-radius: 6px;
-    background: rgba(71, 85, 105, 0.5);
+    background: var(--panel-2);
     aspect-ratio: 1;
 }
 
@@ -609,13 +614,13 @@ defineExpose({
 }
 
 .cd-sub {
-    color: #94a3b8;
+    color: var(--faint);
     font-size: 0.75em;
     margin-top: 0.1em;
 }
 
 .cd-time {
-    color: #64748b;
+    color: var(--faint);
     font-size: 0.7em;
     margin-top: 0.2em;
     display: flex;
@@ -626,7 +631,7 @@ defineExpose({
 .cd-info {
     background: transparent;
     border: 0;
-    color: #cbd5e1;
+    color: var(--muted);
     width: 1.75em;
     height: 1.75em;
     border-radius: 6px;
@@ -636,7 +641,7 @@ defineExpose({
 }
 
 .cd-info:hover {
-    background: rgba(30, 41, 59, 0.6);
+    background: var(--panel-2);
 }
 
 /* Game currency glyph before amounts; inherits colour/size. */
@@ -644,4 +649,7 @@ defineExpose({
     margin-right: 0.1em;
     transform: translateY(0.08em);
 }
+
+.cd-trigger, .cd-info { @include house-focus; }
+.cd-item { @include house-focus(var(--focus-inset)); }
 </style>

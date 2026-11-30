@@ -1,3 +1,7 @@
+<!-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul ; additional permission: licenses/RLS-BeamNG-Permission.txt
+     Copyright (C) RLS Modding
+     SPDX-License-Identifier: AGPL-3.0-only -->
+
 <template>
   <EntryOverlayPopup :active="visible" :can-cancel="false" @leave="hide">
     <Transition name="wn-fade">
@@ -37,17 +41,20 @@
                 <h2>{{ slide.title }}</h2>
                 <p v-if="slide.summary">{{ slide.summary }}</p>
                 <template v-if="slide.kind === 'phone'">
-                  <p>Open jobs, manage your cars and find your way around from your phone.
-                    Set a key or a controller button for it; one is enough.</p>
+                  <p>Jobs, cars, money and navigation. All on your phone.</p>
                   <div class="wn-phone">
-                    <div class="wn-phone__binding">
-                      <span>Toggle phone</span>
-                      <BngBinding action="openPhone" show-unassigned track-ignore unassigned-text="Not bound" />
+                    <div class="wn-phone__binding" :class="{ 'wn-phone__binding--editing': editing }">
+                      <div class="wn-phone__detail">
+                        <span class="wn-phone__label">{{ editing ? 'New shortcut' : 'Current shortcut' }}</span>
+                        <OverhaulBindingEditor v-if="editing" :model="bindings" />
+                        <BngBinding v-else action="openPhone" show-unassigned track-ignore unassigned-text="Not bound" />
+                      </div>
                     </div>
-                    <OverhaulBindingEditor v-if="editing" :model="bindings" />
-                    <button v-else type="button" class="wn-ghost wn-phone__change" data-focusable @click="changePhoneBinding">
+                    <button v-if="!editing" type="button" class="wn-ghost wn-phone__change" data-focusable @click="changePhoneBinding">
                       {{ isPhoneBound ? 'Change shortcut' : 'Set shortcut' }}
                     </button>
+                    <p v-if="!editing && bindings.error.value" class="wn-phone__error" role="alert">{{ bindings.error.value }}</p>
+                    <p v-else-if="!editing" class="wn-phone__hint">One shortcut is enough. You can change it later in Phone settings.</p>
                   </div>
                 </template>
               </div>
@@ -188,7 +195,6 @@ const summary = computed(() => plan.value.whatsNew || {})
 const bindings = useOverhaulBindings()
 const editing = computed(() => bindings.capturing.value || !!bindings.pending.value || bindings.saving.value)
 const isPhoneBound = computed(() => bindings.controls.getAllBindingsForAction('openPhone').length > 0)
-const phoneNeeded = ref(false)
 const phonePage = computed(() => slides.value[index.value]?.kind === 'phone')
 const index = ref(0)
 const dialogRoot = ref(null)
@@ -202,7 +208,7 @@ usePhoneOpeningBlocker('beta', visible)
 const unit = ref(12)
 let resizeObserver = null
 
-const slides = computed(() => introPages(plan.value, phoneNeeded.value))
+const slides = computed(() => introPages(plan.value))
 // Each mounted slide keeps its photo decoded, so only the active slide and its two
 // neighbours are mounted. Hidden neighbours cannot receive navigation.
 const renderedSlides = computed(() => {
@@ -329,7 +335,6 @@ function show(raw) {
   // Resync replays one retained plan; it must not reset an open reader or editor.
   if (open.value && !data.preview) return
   plan.value = data
-  phoneNeeded.value = data.preview || !isPhoneBound.value
   index.value = 0
   dontShowAgain.value = false
   interactive.value = true
@@ -361,6 +366,7 @@ function onContinue() {
 
 function back(event) {
   event?.stopPropagation?.()
+  if (bindings.pending.value && !bindings.saving.value) return bindings.cancel()
   if (editing.value) return
   if (index.value > 0) go(index.value - 1)
   else onContinue()
@@ -396,11 +402,16 @@ async function resync() {
   await lua.overhaul_career_guide_betaWelcome.resync(id && wasSeen(id) ? id : null, true)
 }
 
+function requestResync() {
+  return safeLua(resync, "Resync career introduction")
+}
+
 onMounted(() => {
   bridge.events.on(EVENT_NAME, show)
+  bridge.events.on("RlsCareerIntroResyncRequested", requestResync)
   window.addEventListener("resize", fitUnit)
   bridge.events.on("RlsCareerIntroHide", hide)
-  safeLua(resync(), "Resync career introduction")
+  requestResync()
 })
 
 onBeforeUnmount(() => {
@@ -408,30 +419,30 @@ onBeforeUnmount(() => {
   window.removeEventListener("resize", fitUnit)
   bindings.cancel()
   bridge.events.off(EVENT_NAME, show)
+  bridge.events.off("RlsCareerIntroResyncRequested", requestResync)
   bridge.events.off("RlsCareerIntroHide", hide)
 })
 
-watch(visible, async shown => {
-  if (!shown) {
-    unbindResizeObserver()
-    return
-  }
-  await nextTick()
-  if (!visible.value) return
+// The popup mounts the card after `visible` turns on, so the card ref drives the fit.
+watch([visible, card], ([shown, el]) => {
+  unbindResizeObserver()
+  if (!shown || !el) return
   bindResizeObserver()
   fitUnit()
   focusStep()
-})
+}, { flush: 'post' })
 function focusStep() {
   nextTick(() => {
     const root = dialogRoot.value
     if (!root) return
-    const selector = editing.value ? '.is-active .binding-editor button:not(:disabled)'
+    const pending = bindings.pending.value
+    const selector = pending && !pending.conflicts?.length ? '.is-active .editor-buttons button:last-child:not(:disabled)'
+      : editing.value ? '.is-active .binding-editor button:not(:disabled)'
       : phonePage.value && !isPhoneBound.value ? '.is-active .wn-phone__change' : '.wn-continue'
     ;(root.querySelector(selector) || continueButton.value)?.focus({ preventScroll: true })
   })
 }
-watch([index, editing, isPhoneBound], () => { if (visible.value) focusStep() })
+watch([index, editing, isPhoneBound, bindings.pending], () => { if (visible.value) focusStep() })
 
 </script>
 
@@ -651,16 +662,101 @@ $orange: #ff792f;
 }
 .wn-phone__change { @include pad-focus; }
 .wn-txt--setup { max-width: 56em; }
+.wn-slide--phone {
+  .wn-slide__photo { filter: brightness(0.72); }
+  .wn-scrim-left {
+    width: 100%;
+    background: radial-gradient(ellipse at center, rgba(0, 0, 0, .55), rgba(0, 0, 0, .2));
+  }
+  // The spacer only shrinks when the editor would reach the nav row, so the heading stays put.
+  .wn-txt--setup {
+    left: 50%;
+    top: 4em;
+    bottom: 9.5em;
+    transform: translateX(-50%);
+    display: flex;
+    flex-direction: column;
+    width: 50em;
+    max-width: 80%;
+    text-align: center;
+
+    &::after { content: ""; order: -1; flex: 0 1 15em; }
+  }
+  h2 { font-size: 3.2em; }
+}
 .wn-phone {
-  margin-top: 2em;
-  max-width: 40em;
-  padding: 1.5em;
+  width: min(100%, 40em);
+  margin: 2em auto 0;
+  padding: 1.8em;
   border: 1px solid rgba(255, 255, 255, 0.18);
   border-radius: 0.75em;
-  background: rgba(0, 0, 0, 0.28);
+  background: rgba(18, 18, 20, 0.78);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 1em 3em rgba(0, 0, 0, 0.18);
+  text-align: center;
 }
-.wn-phone__binding { display: flex; align-items: center; gap: 1.5em; margin-bottom: 1.5em; font-size: 1.3em; }
-.wn-phone :deep(.binding-editor) { font-size: 1rem; }
+.wn-phone__binding { margin-bottom: 1.5em; }
+.wn-phone__binding--editing { margin-bottom: 0; }
+.wn-phone__detail {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 0.8em;
+  min-width: 0;
+  padding: 1.5em;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 0.5em;
+  background: rgba(255, 255, 255, 0.045);
+  font-size: 1.2em;
+  overflow-wrap: anywhere;
+}
+.wn-phone__label { color: rgba(255, 255, 255, 0.5); font-size: 0.65em; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; }
+.wn-ghost.wn-phone__change {
+  padding: 0.65em 1.8em;
+  font-size: 1.1em;
+  transition: background 160ms ease, border-color 160ms ease, transform 160ms ease;
+  &:hover { transform: translateY(-1px); }
+  &:active { transform: translateY(0); }
+}
+.wn-phone .wn-phone__hint, .wn-phone .wn-phone__error { margin-top: 1.1em; font-size: 1.05em; color: rgba(255, 255, 255, 0.65); text-shadow: none; }
+.wn-phone .wn-phone__error { color: #ffb38a; }
+.wn-phone :deep(.binding-editor) {
+  width: 100%;
+  min-width: 0;
+  max-height: min(24em, 36vh);
+  overflow-y: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 0.84em;
+  text-align: center;
+
+  .editor-buttons { justify-content: center; gap: 0.8em; }
+  .binding-facts, ul { text-align: left; }
+  .binding-facts { padding: 0.8em 1em; border-radius: 0.5em; background: rgba(255, 255, 255, 0.045); }
+  h3 { margin: 0 0 0.6em; font-size: 1.65em; color: #fff; }
+  p { max-width: 26em; margin: 0 auto 1.4em; line-height: 1.6; }
+  p, li, .binding-facts { font-size: 1.1em; }
+  .binding-facts dt { font-size: 0.8em; }
+  > button, .editor-buttons button { padding: 0.55em 1.3em; border-radius: 0.4em; font: inherit; font-size: 1.1em; font-weight: 700; }
+}
+.wn-slide--phone.is-active {
+  .wn-phone { animation: wn-phone-arrive 280ms ease-out both; }
+  .wn-phone__detail { animation: wn-phone-arrive 300ms 60ms ease-out both; }
+  .binding-editor { animation: wn-phone-arrive 180ms ease-out both; }
+}
+@keyframes wn-phone-arrive {
+  from { opacity: 0; transform: translateY(0.6em); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wn-slide--phone.is-active .wn-phone,
+  .wn-slide--phone.is-active .wn-phone__detail,
+  .wn-slide--phone.is-active .binding-editor { animation: none; }
+  .wn-ghost.wn-phone__change { transition: none; &:hover { transform: none; } }
+}
 .wn-glyph {
   margin-right: 0.4em;
   vertical-align: middle;

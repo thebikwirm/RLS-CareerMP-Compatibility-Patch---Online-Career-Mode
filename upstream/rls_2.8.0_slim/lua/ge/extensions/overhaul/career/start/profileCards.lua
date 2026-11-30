@@ -2,6 +2,9 @@
 -- If a copy of the bCDDL was not distributed with this
 -- file, You can obtain one at http://beamng.com/bCDDL-1.1.txt
 
+-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul
+-- RLS modifications: Copyright (C) RLS Modding
+
 -- Owns profile cards, profile-screen builds and cached highlights for one career instance.
 -- Read saved data, card fields, list builds, highlights and the per-career public API in order.
 local M = {}
@@ -14,6 +17,7 @@ local saveSlots = require('overhaul/career/start/saveSlots')
 local timing = require('overhaul/lib/ui/profileScreenTiming')
 local contributorCatalog = require('overhaul/career/start/contributorCatalog')
 local levelData = require('overhaul/lib/world/levelData')
+local levelPreview = require('overhaul/lib/world/levelPreview')
 
 -- Config ------------------------------------------------------------------------------------------
 
@@ -82,7 +86,7 @@ local function previewForLevel(level, saveVersion)
   local map = levelData.getMap(level)
   local preview = map and levelData.assetPath(level, map.preview)
   if preview and FS:fileExists(preview) then return preview, map.label end
-  return nil, map and map.label
+  return levelPreview.resolve(level), map and map.label
 end
 
 local function setLevel(data, careerData, saveVersion)

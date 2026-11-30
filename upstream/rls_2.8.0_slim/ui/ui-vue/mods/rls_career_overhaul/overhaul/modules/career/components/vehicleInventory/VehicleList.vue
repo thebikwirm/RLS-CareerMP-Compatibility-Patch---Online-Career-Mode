@@ -72,6 +72,9 @@
         v-bng-on-ui-nav:ok.focusRequired.asMouse
         @click="storeVehicle()">
         Put in storage
+        <span v-if="!vehSelected.storePermission.allow && vehSelected.storePermission.label">
+          {{ vehSelected.storePermission.label }}
+        </span>
       </HouseButton>
       <HouseButton variant="menu"
         v-if="vehSelected && vehSelected.atCurrentGarage && vehicleInventoryStore.vehicleInventoryData.buttonsActive.favoriteEnabled"
@@ -366,7 +369,7 @@ const isFunctionAvailable = (vehicle, buttonData) => {
     (buttonData.notForSaleRequired && vehicle.listedForSale) ||
     (buttonData.requireAtCurrentGarage && !vehicle.atCurrentGarage) ||
     (buttonData.requireAtDifferentGarage && vehicle.atCurrentGarage) ||
-    (!vehicle.atCurrentGarage && !currentGarageHasSpace.value && !hasGlobalGarageSpace.value)
+    (!isDeliverAction && !vehicle.atCurrentGarage && !currentGarageHasSpace.value && !hasGlobalGarageSpace.value)
   )
 }
 

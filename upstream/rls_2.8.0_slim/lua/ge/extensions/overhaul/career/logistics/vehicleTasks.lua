@@ -1,6 +1,9 @@
 -- This Source Code Form is subject to the terms of the bCDDL, v. 1.1.
 -- If a copy of the bCDDL was not distributed with this
 -- file, You can obtain one at http://beamng.com/bCDDL-1.1.txt
+
+-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul
+-- RLS modifications: Copyright (C) RLS Modding
 -- Fork of stock lua/ge/extensions/career/modules/delivery/vehicleTasks.lua (BeamNG 0.40).
 
 -- Owns accepted vehicle-delivery tasks, their lifecycle and drop-off completion.
@@ -286,7 +289,7 @@ function M.clearBrokerTasksForLoad()
     if task.offer.brokerId then
       clearVehicleTasklistEntry(task)
       local veh=getObjectByID(task.vehId)
-      if veh then veh:delete() end
+      if veh then require('overhaul/lib/vehicles/removal').delete(veh) end
       table.remove(taskState.vehicleTasks,i)
     end
   end

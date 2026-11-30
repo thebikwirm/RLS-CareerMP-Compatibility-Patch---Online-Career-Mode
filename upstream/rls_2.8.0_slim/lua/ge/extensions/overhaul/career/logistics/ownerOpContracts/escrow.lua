@@ -1,6 +1,10 @@
 -- Contract escrow. Map: payout guards, haul completion, active contract, hub capture/stops/top-up, delivery credit, reload re-link.
 -- Read contractPayout, payEscrowRewards, addCarHaulEscrowRewards, markCarHaulOfferDelivered, countCarHaulStatuses in order.
 
+local recordContract = require("overhaul/lib/progression/logbookFeed").register("overhaul.brokerContractCompleted", {
+  title = "Broker contract completed", label = "Logistics", icon = "deliveryTruck"
+}, "career/logistics/ownerOpContracts/escrow.lua")
+
 local part = {}
 local ORIGIN_RADIUS_M = 35
 local STOP_ARRIVAL_RADIUS_M = 25
@@ -188,6 +192,7 @@ local function installCarHaulCompletion(api, helpers, inputs)
       else
         ui_message(string.format("Distributor contract complete. %d cars delivered.", delivered), 8, "success")
       end
+      recordContract({detail = (inputs.state.active.name or "Distributor haul") .. " / " .. tostring(delivered) .. " cars delivered", money = escrow})
       inputs.state.active = nil
       inputs.generation.rebuildContracts(false)
       return
@@ -446,6 +451,7 @@ local function installHubStops(helpers, inputs)
   function helpers.finishHubContract()
     local topUp = math.max(0, math.floor((tonumber(inputs.state.active.pay) or 0) - (tonumber(inputs.state.active.nativeMoney) or 0)))
     if not helpers.contractPayout(function() return inputs.catalog.payMoney(topUp, "Owner-op contract") end) then return end
+    recordContract({detail = (inputs.state.active.name or "Owner-op load") .. " / Contract top-up", money = topUp})
     ui_message(string.format("Contract complete. Contract top-up $%d.", topUp), 7, "success")
     inputs.state.contracts[inputs.state.active.id] = nil
     inputs.state.active = nil
@@ -624,6 +630,7 @@ local function installReloadReconciliation(api, helpers, inputs)
       else
         ui_message(string.format("Distributor contract complete. %d cars delivered.", delivered), 8, "success")
       end
+      recordContract({detail = (inputs.state.active.name or "Distributor haul") .. " / " .. tostring(delivered) .. " cars delivered", money = escrow})
       inputs.state.active = nil
       inputs.generation.rebuildContracts(false)
       return

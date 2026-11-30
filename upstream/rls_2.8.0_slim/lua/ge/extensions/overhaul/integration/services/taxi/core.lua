@@ -2,13 +2,46 @@
 -- If a copy of the bCDDL was not distributed with this
 -- file, You can obtain one at http://beamng.com/bCDDL-1.1.txt
 
+-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul
+-- RLS modifications: Copyright (C) RLS Modding
+
 -- The hired-cab facade owns instance state, Overhaul guards and public bindings.
 -- Each factory call creates fresh runtime functions and scratch values.
 -- Part of the Overhaul fork of stock lua/ge/extensions/gameplay/taxi.lua (BeamNG 0.40).
 
+local recordRide = require("overhaul/lib/progression/logbookFeed").register("overhaul.taxiRideTaken", {
+  title = "Taxi ride taken", label = "Travel", icon = "carCoins"
+}, "integration/services/taxi/core.lua")
+
 local lib = {}
 
+-- Keep the figure through departure; 150 m puts the small occupant beyond a clear kerbside view.
+local DRIVER_RELEASE_DISTANCE_METERS = 150
+local DRIVER_CHECK_INTERVAL_SECONDS = 1
+
 function lib.create(ctx)
+  local departingDrivers = {}
+  local driverCheckTimer = 0
+
+  local function updateDepartingDrivers(dtReal)
+    if not next(departingDrivers) then return end
+    driverCheckTimer = driverCheckTimer + dtReal
+    if driverCheckTimer < DRIVER_CHECK_INTERVAL_SECONDS then return end
+    driverCheckTimer = 0
+    local playerVeh = be:getPlayerVehicle(0)
+    if not playerVeh and gameplay_walk and gameplay_walk.getCurrentUnicycle then
+      playerVeh = gameplay_walk.getCurrentUnicycle()
+    end
+    local playerPos = playerVeh and playerVeh:getPosition()
+    for id in pairs(departingDrivers) do
+      local veh = getObjectByID(id)
+      if not veh or (playerPos and veh:getPosition():distance(playerPos) > DRIVER_RELEASE_DISTANCE_METERS) then
+        departingDrivers[id] = nil
+        ctx.setCabDriver(id, false)
+      end
+    end
+  end
+
   local function resetPlayerData()
     ctx.player.nearestTaxiId = nil
     ctx.player.currentTaxiId = nil
@@ -181,6 +214,13 @@ function lib.create(ctx)
     if prev == stateKey then return end
     --log("I", "taxi", "setTaxiState: " .. tostring(vehId) .. " " .. tostring(prev) .. " -> " .. tostring(stateKey))
     ctx.taxis[vehId] = stateKey
+    local meta = ctx.taxiStates[stateKey]
+    if meta and meta.inService then
+      departingDrivers[vehId] = nil
+      ctx.setCabDriver(vehId, true)
+    elseif prev and ctx.taxiStates[prev] and ctx.taxiStates[prev].inService then
+      departingDrivers[vehId] = true
+    end
 
     if stateKey == "unavailable" then
       local trafficData = gameplay_traffic.getTrafficData()
@@ -209,7 +249,6 @@ function lib.create(ctx)
     end
 
     -- Blinkers
-    local meta = ctx.taxiStates[stateKey]
     if meta and meta.blinkers == "hazard" then
       ctx.createTaxiJob(function(job)
         job.sleep(0.2)
@@ -547,6 +586,14 @@ function lib.create(ctx)
   end
 
 
+  -- Registry cleanup also ends departures, even while the cab is still nearby.
+  local function forgetAllTaxis()
+    for vehId in pairs(ctx.taxis) do ctx.setCabDriver(vehId, false) end
+    table.clear(ctx.taxis)
+    table.clear(departingDrivers)
+    driverCheckTimer = 0
+  end
+
   local function refreshHailingEnabled()
     local wasEnabled = ctx.taxiRuntime.hailingEnabled
     ctx.taxiRuntime.hailingEnabled = ctx.getShouldSystemBeEnabled()
@@ -560,7 +607,7 @@ function lib.create(ctx)
         end
       end
     else
-      table.clear(ctx.taxis)
+      forgetAllTaxis()
       ctx.taxiRuntime.clearTaxiBillboards()
     end
   end
@@ -594,6 +641,8 @@ function lib.create(ctx)
     if not ctx.isOverhaulActive() then return end
     if ctx.taxis[id] then
       ctx.taxis[id] = nil
+      departingDrivers[id] = nil
+      ctx.setCabDriver(id, false)
     end
     if ctx.player.pickupTaxis[id] then
       ctx.player.pickupTaxis[id] = nil
@@ -604,7 +653,7 @@ function lib.create(ctx)
   end
 
   local function onTrafficStopped()
-    table.clear(ctx.taxis)
+    forgetAllTaxis()
     ctx.taxiRuntime.clearTaxiBillboards()
     if ctx.player.idleCameraActive then setIdleCamera(false) end
     if ctx.player.taxiViewActive then
@@ -966,8 +1015,10 @@ function lib.create(ctx)
     if ctx.player.fare and ctx.player.fare > 0 and overhaul_career_career.isActive() then
       local label = _tr("ui.taxi.fareLabel")
       local sponsored = ctx.isTaxiFareSponsored()
-      overhaul_career_economy_payment.pay(
+      local paid = overhaul_career_economy_payment.pay(
         {money = {amount = ctx.player.fare, canBeNegative = true}}, {category = "service", label = label})
+      if paid then recordRide({detail = ctx.player.arrivalCommitted and "Arrived at destination" or "Ride ended",
+        money = sponsored and 0 or -ctx.player.fare}) end
       if not sponsored then
         Engine.Audio.playOnce('AudioGui', 'event:>UI>Career>Buy_01')
       end
@@ -1224,6 +1275,7 @@ function lib.create(ctx)
 
   local function onUpdate(dtReal, dtSim, dtRaw)
     if not ctx.isOverhaulActive() then return end
+    updateDepartingDrivers(dtReal)
     if not next(ctx.taxis) and not next(ctx.player.pickupTaxis) then return end
     if not be:getPlayerVehicle(0) then return end
 
@@ -1309,6 +1361,7 @@ function lib.create(ctx)
     makeTaxiPullOverWhileDriving = makeTaxiPullOverWhileDriving,
     isTaxiAvailable = isTaxiAvailable,
     onUpdate = onUpdate,
+    updateDepartingDrivers = updateDepartingDrivers,
   }
 end
 

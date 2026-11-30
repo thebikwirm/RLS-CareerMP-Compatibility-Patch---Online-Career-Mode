@@ -1,3 +1,7 @@
+// RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul ; additional permission: licenses/RLS-BeamNG-Permission.txt
+// Copyright (C) RLS Modding
+// SPDX-License-Identifier: AGPL-3.0-only
+
 import { ref, shallowReactive } from 'vue'
 import {
   DEFAULT_DOCK_APP_IDS,
@@ -127,7 +131,28 @@ const catalogApps = ref([])
 const availableApps = ref([])
 let catalogCareerActive = false
 
+// One discovered app with its resolved icon image, by id or by display name (case-insensitive); null
+// when no manifest matches. A plain lookup of the reactive definitions, so callers update once discovery
+// lands; whoever shows the results starts that discovery (see loadNotificationApps).
+export function findPhoneApp({ id, name } = {}) {
+  if (id) {
+    const byId = APP_DEFINITIONS.find(app => app.id === id)
+    if (byId) return byId
+  }
+  const wanted = typeof name === 'string' ? name.trim().toLowerCase() : ''
+  return wanted ? APP_DEFINITIONS.find(app => String(app.name || '').toLowerCase() === wanted) || null : null
+}
+
 export const DEFAULT_SKILL_LOCKED_MESSAGE = 'Unlock skill to use this app'
+
+// What a locked app tells the player: its manifest's lockedMessage (which names the skill), else the default.
+// Reads the reactive definitions, so a computed around it updates once the catalog loads; an app opened
+// before the phone home screen starts that load itself.
+export function getAppLockedMessage(appId) {
+  if (!isPhoneAppCatalogLoaded()) ensurePhoneApps().catch(() => {})
+  const message = APP_DEFINITIONS.find(app => app.id === appId)?.lockedMessage
+  return typeof message === 'string' && message ? message : DEFAULT_SKILL_LOCKED_MESSAGE
+}
 
 async function isCareerActive(luaBridge) {
   try {

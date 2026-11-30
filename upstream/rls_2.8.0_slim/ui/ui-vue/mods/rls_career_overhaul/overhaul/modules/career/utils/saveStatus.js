@@ -1,3 +1,7 @@
+// RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul ; additional permission: licenses/RLS-BeamNG-Permission.txt
+// Copyright (C) RLS Modding
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Save status owns only this small indicator; it never reads screen data or changes focus.
 export function createSaveStatus(publish, timers = window) {
   let timeout
@@ -9,9 +13,9 @@ export function createSaveStatus(publish, timers = window) {
   const receive = payload => {
     if (disposed) return
     const state = payload?.state
-    if (!["saving", "saved", "deferred", "idle"].includes(state)) return
+    if (!["saving", "saved", "deferred", "idle", "failed"].includes(state)) return
     cancel()
-    publish(state === "idle" ? "" : state)
+    publish(state === "idle" || state === "failed" ? "" : state)
     if (state === "saved" || state === "deferred") {
       timeout = timers.setTimeout(() => {
         timeout = undefined

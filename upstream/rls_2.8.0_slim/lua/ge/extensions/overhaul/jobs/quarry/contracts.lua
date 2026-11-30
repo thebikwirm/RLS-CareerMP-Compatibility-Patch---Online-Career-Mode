@@ -1,5 +1,9 @@
 -- Quarry offers, delivery progress, payout and saved contract state.
 -- Read config and state, generation steps, acceptance, delivery, settlement and public exports.
+local recordJob = require("overhaul/lib/progression/logbookFeed").register("overhaul.quarryContractCompleted", {
+  title = "Quarry contract completed", label = "Jobs", icon = "deliveryTruck"
+}, "jobs/quarry/contracts.lua")
+
 local M = {}
 
 -- Config ------------------------------------------------------------------------------------------
@@ -851,6 +855,7 @@ local function postContractPayout(contract, zoneTag, xpReward, settlement)
       -- A refusal posts nothing, so the contract stays active for another attempt.
       if accepted ~= true then error("contract payout refused: " .. tostring(problem), 0) end
       settlement.paid = true
+      recordJob({name = contract.name, money = settlement.money})
       Engine.Audio.playOnce('AudioGui', 'event:>UI>Career>Buy_01')
       ui_message(string.format("CONTRACT COMPLETE! Earned $%d", settlement.money), 8, "success")
     end

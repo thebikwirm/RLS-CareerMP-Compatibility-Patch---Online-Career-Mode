@@ -1,7 +1,11 @@
-// Runtime loading: module graph requests, component wrappers, then phone route preparation.
+// RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul ; additional permission: licenses/RLS-BeamNG-Permission.txt
+// Copyright (C) RLS Modding
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// Runtime loading owns graph requests and stable component identities per file/host.
+// Read shared loading, overlay wrappers, pending screens, then lazy route preparation.
 // The graph owns resolved modules; recovery retires requests at both cache owners.
 import { defineAsyncComponent, markRaw, defineComponent, shallowRef, h, onUnmounted } from 'vue'
-import { useRoute } from 'vue-router'
 import { loadModule } from '@/services/uiMods'
 import { reportUiFailure } from './safeLua'
 
@@ -12,7 +16,6 @@ const pendingModules = new Map()
 const latestModules = new Map()
 const routeComponents = new Map()
 const hostComponents = new Map()
-const COMMIT_WAIT_MS = 300
 const LOAD_TIMEOUT_MS = 20000
 
 function retireRejectedRuntimeModules() {
@@ -75,7 +78,7 @@ export function loadRuntimeComponent(file) {
   return pendingModules.get(file).promise
 }
 
-// Routes and host pages share the graph loader without fetching mod metadata.
+// Overlay owners and business tabs keep async wrappers; routes use runtimeRouteComponent.
 export function runtimeComponent(file) {
   if (!components.has(file)) components.set(file, defineAsyncComponent(() => loadRuntimeComponent(file)))
   return components.get(file)
@@ -93,44 +96,54 @@ function boundedLoad(file) {
   return Promise.race([pending, deadline]).finally(() => clearTimeout(timer))
 }
 
-function pendingScreen(file, firstLoad, repairRecord = true) {
+function pendingScreen(file, firstLoad, { phone = true, preload = firstLoad } = {}) {
+  let loaded
+  // A cancelled cold visit can resolve before this wrapper ever mounts.
+  preload?.then(component => { loaded ||= component }, () => {})
   const PendingScreen = defineComponent({
-    name: 'PhonePendingScreen',
+    name: phone ? 'PhonePendingScreen' : 'RoutePendingScreen',
     inheritAttrs: false,
+    // Router sees this stable presentation, so preserve hosted preparation.
+    beforeRouteEnter(to, from, next) {
+      const guard = loaded?.beforeRouteEnter
+      if (!guard) return next()
+      if (guard.length >= 3) return guard(to, from, next)
+      return Promise.resolve(guard(to, from)).then(next)
+    },
+    beforeRouteUpdate(to, from) { return loaded?.beforeRouteUpdate?.(to, from) },
     setup(_, { attrs }) {
-      const records = [...useRoute().matched]
-      const component = shallowRef(null)
+      const component = shallowRef(loaded)
       const failed = shallowRef(false)
       let generation = 0
       async function retry(pending = boundedLoad(file)) {
         const token = ++generation
         failed.value = false
         try {
-          const loaded = await pending
+          const resolved = await pending
           if (token !== generation) return
+          loaded = resolved
           component.value = loaded
         } catch (error) {
           if (token !== generation) return
           failed.value = true
-          reportUiFailure(error, `Load phone screen '${file}'`)
+          reportUiFailure(error, `Load route screen '${file}'`)
         }
       }
       const initial = firstLoad
       firstLoad = null
-      retry(initial || boundedLoad(file))
+      if (!loaded) retry(initial || boundedLoad(file))
       onUnmounted(() => {
         generation++
-        // Keep the active wrapper's identity across parameter updates. Once it
-        // leaves, a repaired record can mount the real component directly.
-        if (repairRecord && component.value) for (const record of records) {
-          if (record.components?.default === PendingScreen) record.components.default = component.value
-        }
       })
-      return () => component.value ? h(component.value, attrs) : h('div', {
-        class: 'phone-screen-loading', role: 'status',
-        style: 'height:100%;background:#15171d;color:white;display:grid;place-content:center;text-align:center;padding:2em;box-sizing:border-box',
-      }, failed.value ? [h('p', 'This screen could not be loaded.'),
-        h('button', { onClick: () => retry() }, 'Try again')] : [h('span', { 'aria-hidden': 'true' }, '◌'), h('p', 'Loading…')])
+      return () => {
+        if (component.value) return h(component.value, attrs)
+        if (!phone) return h('div') // Keep the world visible while loading.
+        return h('div', {
+          class: 'phone-screen-loading', role: 'status',
+          style: 'height:100%;background:#15171d;color:white;display:grid;place-content:center;text-align:center;padding:2em;box-sizing:border-box',
+        }, failed.value ? [h('p', 'This screen could not be loaded.'),
+          h('button', { onClick: () => retry() }, 'Try again')] : [h('span', { 'aria-hidden': 'true' }, '◌'), h('p', 'Loading…')])
+      }
     },
   })
   return markRaw(PendingScreen)
@@ -145,7 +158,7 @@ export function runtimeHostComponent(file) {
       if (!resolved) resolved = boundedLoad(file).catch(error => {
         const failed = Promise.reject(error)
         failed.catch(() => {}) // A cancelled navigation may never mount the error page.
-        return pendingScreen(file, failed, false)
+        return pendingScreen(file, failed, { phone: true })
       })
       return resolved
     })
@@ -153,20 +166,25 @@ export function runtimeHostComponent(file) {
   return hostComponents.get(file)
 }
 
-// Only phone route records use a bare lazy function. Vue Router awaits it before
-// committing, within the Lua route deadline; slower files render a pending page.
-export function runtimeRouteComponent(file) {
-  if (!routeComponents.has(file)) {
-    routeComponents.set(file, async () => {
-      const pending = boundedLoad(file)
-      let timer
-      const outcome = await Promise.race([
-        pending.then(component => ({ component }), () => ({})),
-        new Promise(resolve => { timer = setTimeout(() => resolve({}), COMMIT_WAIT_MS) }),
-      ])
-      clearTimeout(timer)
-      return outcome.component || pendingScreen(file, pending)
-    })
+// Route records use a bare lazy function. Vue Router awaits it before
+// committing. Slow imports retain the current screen until guards can run.
+export function runtimeRouteComponent(file, { phone = true } = {}) {
+  if (!routeComponents.has(file)) routeComponents.set(file, new Map())
+  const variants = routeComponents.get(file)
+  if (!variants.has(phone)) {
+    // Cache the first presentation as well as the loader: sibling records must
+    // retain the same tree after a cold load, or screen teardown cancels work.
+    let presentation
+    const prepare = async () => {
+      try {
+        // Router must invoke the real guard in its injection context, after
+        // import completes and before navigation commits.
+        return await boundedLoad(file)
+      } catch {
+        return pendingScreen(file, null, { phone })
+      }
+    }
+    variants.set(phone, () => presentation ||= prepare())
   }
-  return routeComponents.get(file)
+  return variants.get(phone)
 }

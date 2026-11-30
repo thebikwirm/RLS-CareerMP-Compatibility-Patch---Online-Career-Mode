@@ -1,5 +1,9 @@
 -- Sanctioned offers, class brackets and once-only podium settlement.
 -- Read configuration/state, offer/dispatch services, race observation, settlement and lifecycle.
+local recordPodium = require("overhaul/lib/progression/logbookFeed").register("overhaul.sanctionedRaceCompleted", {
+  title = "Sanctioned race completed", label = "Events", icon = "flag"
+}, "events/fre/sanctionedRacing.lua")
+
 local M = {}
 
 local freConfig = require("overhaul/events/freConfig")
@@ -348,6 +352,7 @@ local function payBusinessPodium(offer, businessId, amount, place, grantedXp, sk
       money = { amount = floored, canBeNegative = false },
     }, accountId, string.format("Sanctioned team race - P%d", place), "Racing team circuit payout", require("overhaul/lib/finance/metadata").tag(nil, "business"))
     if ok then
+      recordPodium({detail = "Place " .. tostring(place) .. " / Business account prize", money = floored})
       if grantedXp > 0 then overhaul_career_business_racingTeam_racingTeam.addBusinessXP(businessId, grantedXp) end
       mCelebrationRewards = { money = floored, disciplineXp = grantedXp }
       if skillKey and grantedXp > 0 then
@@ -378,15 +383,17 @@ local function payWalletPodium(amount, place, grantedXp, skillKey)
     return true
   end
   mCelebrationRewards = { money = math.floor(amount), disciplineXp = grantedXp }
-  -- Settlement completes even when the wallet refuses, so the result is not read.
-  overhaul_career_economy_payment.payout(require("overhaul/lib/finance/metadata").tagPayout({
+  -- History reports only an accepted prize; legacy completion still proceeds on refusal.
+  local paid = overhaul_career_economy_payment.payout(require("overhaul/lib/finance/metadata").tagPayout({
     amount = amount,
     xp = grantedXp > 0 and { [skillKey] = grantedXp } or nil,
     label = string.format("Sanctioned race - P%d", place),
     tags = { "gameplay", "reward", "fre", "sanctioned_race" },
     reason = { canBeNegative = false },
     fullReward = true,
-  }, "activity:racing", {vehicleRole = "player"}))  return false
+  }, "activity:racing", {vehicleRole = "player"}))
+  recordPodium({detail = "Place " .. tostring(place) .. (paid == true and " / Prize paid" or " / Prize unavailable"), money = paid == true and amount or 0})
+  return false
 end
 
 local function payPodium(place)
@@ -398,6 +405,7 @@ local function payPodium(place)
   local xpNum = tonumber(xpStored)
   local xpAmount = (xpNum ~= nil) and math.max(0, math.floor(xpNum)) or moneyToSanctionedXp(amount)
   if amount <= 0 then
+    recordPodium({detail = "Place " .. tostring(place) .. " / No prize", money = 0})
     mCelebrationRewards = { money = 0, noRewardDetail = "No payout configured for this podium position." }
     M.finishOfferClear()
     return

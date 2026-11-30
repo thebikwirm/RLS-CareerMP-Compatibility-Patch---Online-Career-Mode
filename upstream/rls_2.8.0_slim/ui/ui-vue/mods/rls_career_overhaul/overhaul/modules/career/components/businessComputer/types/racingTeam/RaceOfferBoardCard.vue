@@ -1,3 +1,7 @@
+<!-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul ; additional permission: licenses/RLS-BeamNG-Permission.txt
+     Copyright (C) RLS Modding
+     SPDX-License-Identifier: AGPL-3.0-only -->
+
 <template>
   <article class="rls-house race-offer-card" :class="{ 'race-offer-card--compact': compact }" @click.stop @mousedown.stop>
     <div class="race-offer-card__head">
@@ -16,6 +20,7 @@
       <div v-for="(place, index) in places" :key="index" class="fact money">
         <span class="fact-key">{{ place.label }}</span>
         <span class="fact-value"><BngIcon class="cur" :type="icons.beamCurrency" />{{ formatMoney(place.value) }}</span>
+        <span v-if="playerPayoutMultiplier < 1" class="race-offer-card__xp">Race myself: <BngIcon class="cur" :type="icons.beamCurrency" />{{ formatMoney(place.playerValue) }}</span>
         <span v-if="Number(place.xp) > 0" class="race-offer-card__xp">{{ formatXp(place.xp) }} XP</span>
       </div>
     </div>
@@ -60,6 +65,10 @@ const props = defineProps({
   declining: {
     type: Boolean,
     default: false
+  },
+  playerPayoutMultiplier: {
+    type: Number,
+    default: 1
   },
   driverName: {
     type: String,
@@ -148,7 +157,7 @@ const places = computed(() => {
     { label: "1st", value: offer.payoutFirst, xp: offer.xpFirst },
     { label: "2nd", value: offer.payoutSecond, xp: offer.xpSecond },
     { label: "3rd", value: offer.payoutThird, xp: offer.xpThird }
-  ]
+  ].map(place => ({ ...place, playerValue: Math.floor(Number(place.value) * props.playerPayoutMultiplier) }))
 })
 
 // number only: the template puts the game currency glyph in front

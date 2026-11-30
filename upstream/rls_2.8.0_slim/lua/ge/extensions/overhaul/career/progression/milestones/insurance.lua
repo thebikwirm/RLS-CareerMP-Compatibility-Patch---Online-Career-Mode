@@ -1,6 +1,9 @@
 -- This Source Code Form is subject to the terms of the bCDDL, v. 1.1.
 -- If a copy of the bCDDL was not distributed with this
 -- file, You can obtain one at http://beamng.com/bCDDL-1.1.txt
+
+-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul
+-- RLS modifications: Copyright (C) RLS Modding
 -- Fork of stock lua/ge/extensions/career/modules/milestones/generalMilestones/insurance.lua (BeamNG 0.40).
 -- Insurance milestone: repair claims filed, with step targets and rewards.
 -- Keeps the stock layout on purpose so it still diffs against stock.
@@ -22,7 +25,7 @@ M.onOverhaulGeneralMilestonesCollect = function(milestonesList)
     color=milestones.colorGeneralGray,
     getValue = function() return overhaul_career_repair_insuranceHistory.getInsuranceClaimsCount() end,
     getLabel = function(step, displayValue, target) return "ui.career.milestones.insurance.repairClaims.label" end,
-    getDescription = function(step, displayValue, target) return {txt="ui.career.milestones.insurance.repairClaims.description", context={count = stepsInfo[step]}} end,
+    getDescription = function(step, displayValue, target) return milestones.countDescription("ui.career.milestones.insurance.repairClaims.descriptionOne", "ui.career.milestones.insurance.repairClaims.descriptionMany", stepsInfo[step]) end,
     getProgressLabel = function(step, current, target) return {txt="ui.career.milestones.progress.count", context={current = current, target = target}} end,
     getTarget = function(step) return step == 0 and 0 or stepsInfo[step] end,
     getRewards = milestones.minorLinear,

@@ -248,12 +248,13 @@ function bidding.create(deps)
     lot.driveState = nil
     lot.blockReady, lot.biddingUiReady = false, false
     deps.vehicleControl.setLotVehicleDriveLock(veh, 'bidding')
-    deps.presentation.openMenu()
+    -- Arrival is a state transition, never a request to take over the screen.
     local now = deps.getAuctionTime()
     lot.endTime = now + constants.LOT_DURATION_S
     auctionState.nextLiveStatusAt = 0
     overhaul_career_market_auctionNpcs.onLotBiddingBegin(lot, now, auctionState.npcPersonas)
     api.showLiveAuctionStatus(true)
+    deps.publishState()
   end
 
   local function setLotMotionTrackingNow(lot, veh)

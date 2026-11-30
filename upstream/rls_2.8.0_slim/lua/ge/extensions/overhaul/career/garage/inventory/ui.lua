@@ -2,6 +2,9 @@
 -- If a copy of the bCDDL was not distributed with this
 -- file, You can obtain one at http://beamng.com/bCDDL-1.1.txt
 
+-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul
+-- RLS modifications: Copyright (C) RLS Modding
+
 -- Inventory UI owns vehicle projections, menu state and retrieval choices.
 -- Read in order: garage queries, display data, menu projection, fade callbacks, retrieval and API; inventory.lua owns frame work.
 local ui = {}
@@ -188,33 +191,50 @@ function ui.new(inputs)
 
   -- Display data ----------------------------------------------------------------------------------
 
-  local function getDefaultVehicleThumb(vehInfo)
-    local model = core_vehicles.getModel(vehInfo.model)
-    if not model or not model.configs then return nil end
-    local filename = vehInfo.config and vehInfo.config.partConfigFilename
-    if type(filename) ~= "string" or filename == "" then
-      return model.model and model.model.preview
-    end
-    local _, configKey = path.splitWithoutExt(filename)
-    local config = model.configs[configKey]
-    if not config then return nil end
-    return config.preview
+  local function existingImage(filename)
+    if type(filename) == 'string' and filename ~= '' and FS:fileExists(filename) then return filename end
+  end
+
+  local function getConfigThumb(configData, model, modelKey)
+    local filename = configData and configData.partConfigFilename
+    if type(filename) ~= "string" or filename == "" then return nil end
+    local directory, configKey = path.splitWithoutExt(filename)
+    -- A custom file can share a stock config's basename without being that config.
+    local catalogPath = directory:gsub('\\', '/'):gsub('^/', '') == 'vehicles/' .. modelKey .. '/'
+    local config = catalogPath and model.configs and model.configs[configKey]
+    local preview = config and existingImage(config.preview)
+    if preview then return preview end
+    -- User-saved configs can have a neighbouring preview without a catalog row.
+    if filename:sub(-3) == '.pc' then return existingImage(filename:sub(1, -4) .. '.jpg') end
+  end
+
+  local function onThumbnailReady()
+    if menuIsOpen and M.sendVehicleUpdatesToUi then M.sendVehicleUpdatesToUi() end
   end
 
   local function getVehicleThumbnail(inventoryId)
     if not inventoryId then return end
     local vehicle = vehicles[inventoryId]
     if not vehicle then return end
+    local model = core_vehicles.getModel(vehicle.model) or {}
+    local vehId = inventoryIdToVehId[inventoryId]
+    local live = vehId and core_vehicle_manager.getVehicleData(vehId)
+    local config = live and live.config or vehicle.config
     local _, savePath = overhaul_career_saveSystem.getCurrentProfile()
     if savePath and savePath:sub(1, 1) ~= "/" then
       savePath = "/" .. savePath
     end
-    local thumbnailPath = savePath .. "/career/vehicles/" .. inventoryId .. ".jpg"
-    if not vehicle.defaultThumbnail and FS:fileExists(thumbnailPath) then
-      return thumbnailPath
-    else
-      return getDefaultVehicleThumb(vehicle)
+    local thumbnailPath = savePath and (savePath .. "/career/vehicles/" .. inventoryId .. ".jpg")
+    local savedPhoto = not vehicle.defaultThumbnail and existingImage(thumbnailPath)
+    if savedPhoto and vehicle.thumbnailConfig ~= nil
+      and vehicle.thumbnailConfig == require('overhaul/career/garage/inventory/thumbnail').configKey(config) then
+      return savedPhoto
     end
+    if live and M.ensureVehicleThumbnail then M.ensureVehicleThumbnail(inventoryId, onThumbnailReady) end
+    local configThumb = getConfigThumb(config, model, vehicle.model)
+    if configThumb then return configThumb end
+    if savedPhoto and vehicle.thumbnailConfig == nil then return savedPhoto end
+    return model.model and existingImage(model.model.preview)
   end
 
   -- Known keys get a friendly label; any other key is shown as is.
@@ -354,7 +374,6 @@ function ui.new(inputs)
 
   local function applyLocationFields(vehicleData, inventoryId, currentGarageId, inventoryIdsInGarage)
     vehicleData.mileage = M.setMileage(inventoryId)
-    vehicleData.location = vehicleData.location or currentGarageId
     vehicleData.niceLocation = vehicleData.niceLocation or (vehicleData.location and overhaul_career_garage_garageManager.garageIdToName(vehicleData.location)) or "Storage"
     if inventoryIdToVehId[inventoryId] then
       local vehObj = getObjectByID(inventoryIdToVehId[inventoryId])
@@ -403,10 +422,21 @@ function ui.new(inputs)
     vehicleData.sellPermission = permissionStatus("vehicleSelling", inventoryId)
     vehicleData.favoritePermission = permissionStatus("vehicleFavorite", inventoryId)
     vehicleData.storePermission = permissionStatus("vehicleStoring", inventoryId)
-    local garageHasSpace = currentGarageId and overhaul_career_garage_garageManager.isGarageSpace(currentGarageId)[1] or false
+    local garageHasSpace = currentGarageId and overhaul_career_garage_garageManager.isGarageSpace(currentGarageId, inventoryId)[1] or false
+    local storeGarageHasSpace = currentGarageId and overhaul_career_garage_garageManager.isGarageSpace(currentGarageId, inventoryId)[1] or false
     local globalGarageHasSpace = helpers.hasFreeSlot()
-    local vehicleAtGarageLocation = currentGarageId and M.getVehicleLocation(inventoryId) == currentGarageId or false
-    vehicleData.storePermission.allow = vehicleData.storePermission.allow and (garageHasSpace or globalGarageHasSpace or vehicleAtGarageLocation or vehicleData.inGarage)
+    if vehicleData.storePermission.allow then
+      if not currentGarageId then
+        vehicleData.storePermission.allow = false
+        vehicleData.storePermission.label = "No current garage."
+      elseif vehicleData.location ~= currentGarageId and not vehicleData.inGarage then
+        vehicleData.storePermission.allow = false
+        vehicleData.storePermission.label = "Vehicle must be in the current garage to store it."
+      elseif not storeGarageHasSpace then
+        vehicleData.storePermission.allow = false
+        vehicleData.storePermission.label = "This garage is full."
+      end
+    end
     local freightPickupPending =
       string.find(tostring(vehicleData.location or ""), "freightPickup:", 1, true) == 1
     vehicleData.deliverPermission = {
@@ -590,7 +620,8 @@ function ui.new(inputs)
       buttonData.callback = buttonData.callback or function() end
     end
 
-    -- Always open the inventory picker route; 4th arg is where Back returns (0.39).
+    -- Always open the inventory picker route; 4th arg is where Back returns (0.39): a route name, or a
+    -- function that reopens the previous screen itself.
     extensions.ui_router.navigate("overhaul.computer.vehicleInventory")
     helpers.updatePartConditionsOfSpawnedVehicles()
   end
@@ -604,6 +635,7 @@ function ui.new(inputs)
   end
 
   local function requestPickerExit()
+    if type(menuBackTarget) == "function" then return menuBackTarget() end
     return extensions.ui_router.navigate(menuBackTarget or "overhaul.computer")
   end
 
@@ -759,7 +791,13 @@ function ui.new(inputs)
     chooseButtonsData[buttonIndex].callback(inventoryId, repairPrevVeh)
   end
 
-  local function openInventoryMenuForChoosingListing()
+  -- The marketplace reopens at this computer after the listing is added or on Back, so the shop keeps its
+  -- computer (buy tab and tether) and a stale computer from an earlier menu is never reused.
+  local function openInventoryMenuForChoosingListing(originComputerId)
+    garageState.originComputerId = originComputerId
+    local function returnToMarketplace()
+      return overhaul_career_market_marketplace.openMenu(originComputerId)
+    end
     openMenu(
       {{
         callback = function(inventoryId)
@@ -777,7 +815,7 @@ function ui.new(inputs)
         storingEnabled = false,
         returnLoanerEnabled = false
       },
-      "overhaul.computer.vehicleShopping"
+      returnToMarketplace
     )
   end
 

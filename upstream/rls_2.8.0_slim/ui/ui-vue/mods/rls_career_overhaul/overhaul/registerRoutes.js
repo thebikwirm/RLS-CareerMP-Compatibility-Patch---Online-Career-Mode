@@ -1,8 +1,12 @@
+// RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul ; additional permission: licenses/RLS-BeamNG-Permission.txt
+// Copyright (C) RLS Modding
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Overhaul's Vue routes, added to the game's router at runtime.
 import coreSnapshot from "./modules/career/utils/builtinCoreUi"
 import routes from "./modules/career/routes.js"
 import { getFeatureRoutes, onFeatureRoutesChanged, routeParent } from "./modules/career/utils/uiRouteCatalog.js"
-import { runtimeComponent, runtimeRouteComponent, loadRuntimeComponent } from "./modules/career/utils/runtimeComponent.js"
+import { runtimeRouteComponent, loadRuntimeComponent } from "./modules/career/utils/runtimeComponent.js"
 
 const SOURCE = "overhaul"
 let registered = false
@@ -43,7 +47,7 @@ export function buildOverhaulRoutes() {
         parent = 'overhaul'
       }
       const route = { path, name: entry.name, platformOrder: entry.uiOrder ?? 10000,
-        component: (parent === 'phone-shell' ? runtimeRouteComponent : runtimeComponent)(entry.component) }
+        component: runtimeRouteComponent(entry.component, { phone: parent === 'phone-shell' }) }
       if (entry.props !== undefined) route.props = entry.props
       if (entry.meta !== undefined) route.meta = entry.meta
       if (parent === 'phone-shell') {

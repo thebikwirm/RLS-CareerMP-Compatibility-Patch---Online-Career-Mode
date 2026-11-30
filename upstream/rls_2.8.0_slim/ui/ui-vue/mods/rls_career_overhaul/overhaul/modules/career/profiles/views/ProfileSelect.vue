@@ -27,7 +27,7 @@
   <div v-bng-scoped-nav="navScope" v-bng-on-ui-nav:back,menu="onScreenNavigation" v-bng-on-ui-nav:tab_l="stripNavLabel ? previousCard : null" v-bng-on-ui-nav:tab_r="stripNavLabel ? nextCard : null" v-bng-ui-nav-label:tab_l,tab_r="stripNavLabel" :class="['profiles-container', { 'profiles-container--new': newCareer }]" @wheel="!newCareer && onWheel($event)" @deactivate="onDeactivate">
     <BngScreenHeading v-if="!newCareer" class="profiles-title" :preheadings="[$ctx_t('ui.playmodes.career')]">{{ $ctx_t("ui.career.savedProgress") }} </BngScreenHeading>
 
-    <div class="profiles-panel">
+    <div :class="['profiles-panel', { 'profiles-panel--create-only': createCardOnly && !createCardActive && !newCareer }]">
       <div v-if="profilesError" class="profiles-error" role="alert">{{ profilesError }}</div>
       <!-- One toolbar row over the open card, edge to edge with it: Back on the
            left, search, sort and filter on the right, all one height. -->
@@ -55,8 +55,6 @@
           :challengeOptions="challengeFilterOptions"
           :setSortContainer="setSortContainer"
           :setFilterContainer="setFilterContainer"
-          @search-focus="onSearchFocus"
-          @search-blur="onSearchBlur"
           @toggle-sort="toggleSort"
           @select-sort="selectSort"
           @close-sort="closeSort"
@@ -93,7 +91,7 @@
           is the jump to the far left. With nothing to scroll, there is nothing to hijack.
         -->
         <div ref="stripRef" class="profiles-strip">
-          <div ref="trackRef" :class="['profiles-track', { 'profiles-track--hero': hasAnyProfile || !profilesReady }]">
+          <div ref="trackRef" :class="['profiles-track', { 'profiles-track--hero': !createCardOnly, 'profiles-track--create-only': createCardOnly }]">
           <!-- Carries the selected card's width rules but never animates and never
                renders, so centring has something truthful to measure. Reading the
                real card instead meant catching it mid-growth and computing targets
@@ -103,8 +101,8 @@
           <ProfileCreateCard
             v-model:profileName="newProfileName"
             v-model:active="createCardActive"
-            :autoExpand="profilesReady && !hasAnyProfile"
-            :hero="expandedIndex === -1"
+            :autoExpand="createCardOnly"
+            :hero="expandedIndex === -1 && (!createCardOnly || createCardActive)"
             :selected="focusedIndex === -1 && expandedIndex !== -1"
             class="profile-card"
             @focusin="followCardFocus(-1)"
@@ -187,7 +185,6 @@ import { returnFocusToOpener } from "../../composables/useScreenEntryFocus"
 import { useDropdown } from "../../composables/useDropdown.js"
 import { acquireScope } from '../../utils/luaScopes'
 import { safeLua } from '../../utils/safeLua.js'
-import { useCefTyping } from '../../composables/useCefTyping.js'
 import ProfileSelectToolbar from "./profileSelect/ProfileSelectToolbar.vue"
 import { useProfileFilters } from "./profileSelect/useProfileFilters.js"
 import { useProfileStrip } from "./profileSelect/useProfileStrip.js"
@@ -340,6 +337,8 @@ const {
 
 const DEFAULT_LOADING_CARDS = Object.freeze(Array.from({ length: 3 }, (_, index) => ({ id: `pending-${index}`, pending: true })))
 const renderedProfiles = computed(() => profiles.value === null && !profilesReady.value ? DEFAULT_LOADING_CARDS : filteredProfiles.value)
+/** No saves at all: the create card is the whole strip, so it sits in the middle instead of at the start. */
+const createCardOnly = computed(() => profilesReady.value && !hasAnyProfile.value)
 
 // Opening one dropdown closes the other, and closing returns focus to its trigger. The toolbar hands each dropdown's
 // element back through setSortContainer and setFilterContainer, so the menus can be placed under their triggers.
@@ -394,7 +393,7 @@ function selectSort(value) {
 const {
   focusedIndex, expandedIndex, expandedProfile, sliding, focusCard, onWheel, onStripResize,
   dispose: disposeStrip,
-} = useProfileStrip({ cards: filteredProfiles, stripRef, trackRef, probeHero, probeSmall })
+} = useProfileStrip({ cards: filteredProfiles, createCardOnly, stripRef, trackRef, probeHero, probeSmall })
 
 // Focus must reveal the card before crossfire calculates its next neighbour.
 function followCardFocus(index) {
@@ -456,8 +455,6 @@ function onDropdownDocClick(event) {
   if (sortOpen.value) return
   onFilterDocClick(event)
 }
-
-const { onFocus: onSearchFocus, onBlur: onSearchBlur } = useCefTyping()
 
 let loadPreflightPending = false
 let migrationOpener = null
@@ -1009,6 +1006,13 @@ function getNewName() {
   min-height: calc(#{calc-ui-rem(31)} + 0.75em);
 }
 
+/* No saves: the create card is alone, so the track fills the window and centres
+   it. The strip does not slide here, so nothing fights the centring. */
+.profiles-track--create-only {
+  width: 100%;
+  justify-content: center;
+}
+
 /**
  * Every card in the strip is exactly this size, whatever it is showing.
  *
@@ -1136,6 +1140,12 @@ function getNewName() {
   isolation: isolate;
   width: 100%;
   padding: 2.75em 0;
+}
+
+/* Same rule as the open card: the row is as wide as the lone create card, so
+   Back sits on its left edge. */
+.profiles-panel--create-only .profiles-topbar {
+  width: calc-ui-rem(22);
 }
 
 .tooltip-outdated-message {

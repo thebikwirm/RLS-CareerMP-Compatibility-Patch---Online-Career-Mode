@@ -1,6 +1,9 @@
 -- This Source Code Form is subject to the terms of the bCDDL, v. 1.1.
 -- If a copy of the bCDDL was not distributed with this
 -- file, You can obtain one at http://beamng.com/bCDDL-1.1.txt
+
+-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul
+-- RLS modifications: Copyright (C) RLS Modding
 -- Fork of stock lua/ge/extensions/career/modules/fuel.lua (BeamNG 0.40).
 -- Runs station refueling, energy-unit conversion, payment and sounds for the current career transaction.
 -- The RLS business, employer and seated-car rules live in fuel/fuelSeam.lua.
@@ -179,7 +182,9 @@ local function saveEnergyStorageData(data)
   fuelData = {}
   for _, tank in ipairs(data[1]) do
     -- only add tanks that this station can actually fill
-    if megajoulesPerReadableUnit[tank.energyType] and gasStationOffersFuelType(tank.energyType) then
+    if megajoulesPerReadableUnit[tank.energyType] and gasStationOffersFuelType(tank.energyType)
+      and not (gasStation and gasStation.rlsFuelExcludeGasoline and tank.energyType == 'gasoline')
+      and not (gasStation and gasStation.rlsFuelExcludeTypes and gasStation.rlsFuelExcludeTypes[tank.energyType]) then
       table.insert(fuelData, tank)
     end
   end
@@ -221,6 +226,18 @@ end
 local function startTransaction(_gasStation, vehObjId) -- RLS: vehObjId, the car the player walked up to
   if transaction then return end
   if not careerFuelContext.beginTransaction(vehObjId) then return end -- RLS
+  if _gasStation.rlsFuelReturn then careerFuelContext.setReturnContext(_gasStation.rlsFuelReturn) end
+  if not _gasStation.rlsFuelExcludeGasoline and overhaul_career_maintenance_fuelSystem then
+    local station = deepcopy(_gasStation)
+    station.rlsFuelReturn = careerFuelContext.getReturnContext()
+    station.rlsFuelRegularPrice = fuelSeam.getShopPricePerUnit(station, 'gasoline')
+    station.rlsFuelDieselPrice = fuelSeam.getShopPricePerUnit(station, 'diesel')
+    station.rlsFuelChargePrice = fuelSeam.getShopPricePerUnit(station, 'electricEnergy')
+    if overhaul_career_maintenance_fuelSystem.openPump(station, careerFuelContext.getFuelingVehicle()) then
+      careerFuelContext.releaseToFuelSystem()
+      return
+    end
+  end
   transaction = {}
   gasStation = _gasStation
   careerFuelContext.showStationPrices() -- RLS

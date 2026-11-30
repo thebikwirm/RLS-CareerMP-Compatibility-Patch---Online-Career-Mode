@@ -2,6 +2,9 @@
 -- If a copy of the bCDDL was not distributed with this
 -- file, You can obtain one at http://beamng.com/bCDDL-1.1.txt
 
+-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul
+-- RLS modifications: Copyright (C) RLS Modding
+
 -- Vehicle crash repair and maintenance sanitization with separate field ownership.
 -- Crash repairs preserve fuel; disabling maintenance clears only its powertrain failures.
 local capabilities = require('overhaul/lib/platform/capabilities')
@@ -21,12 +24,17 @@ local function repairPartConditions(data)
 
         local inventoryPart = nil
         if data.inventoryId then
-          local partId = overhaul_career_parts_partInventory.getPartPathToPartIdMap()[data.inventoryId][partPath]
+          local partMap = overhaul_career_parts_partInventory.getPartPathToPartIdMap()[data.inventoryId] or {}
+          local partId = partMap[partPath]
           inventoryPart = overhaul_career_parts_partInventory.getInventory()[partId]
-          inventoryPart.repairCount = inventoryPart.repairCount or 0
-          inventoryPart.repairCount = inventoryPart.repairCount + 1
-          local vehicle = overhaul_career_garage_inventory.getVehicles()[data.inventoryId]
-          vehicle.changedSlots[inventoryPart.containingSlot] = true
+          -- Saved conditions can outlive a part-inventory mapping, including mod parts.
+          -- Repair those conditions even when optional inventory bookkeeping is unavailable.
+          if inventoryPart then
+            inventoryPart.repairCount = inventoryPart.repairCount or 0
+            inventoryPart.repairCount = inventoryPart.repairCount + 1
+            local vehicle = overhaul_career_garage_inventory.getVehicles()[data.inventoryId]
+            vehicle.changedSlots[inventoryPart.containingSlot] = true
+          end
         end
 
         -- Only crash-broken parts lose their damaged finish.
@@ -60,6 +68,18 @@ local function repairPartConditions(data)
   end
 end
 
+-- Commit after outgoing capture so detached part rows and punctures agree with the replacement.
+local function repairVehicle(data)
+  repairPartConditions(data)
+  local inventoryId = data.inventoryId
+  overhaul_career_parts_partInventory.updatePartConditionsInInventory(inventoryId)
+  if overhaul_career_maintenance_tireSystem then
+    overhaul_career_maintenance_tireSystem.clearFlatsForVehicle(inventoryId)
+  end
+  overhaul_career_repair_damageManager.clearDamageState(inventoryId)
+  overhaul_career_garage_inventory.setVehicleDirty(inventoryId)
+end
+
 local function isMaintenanceFailureType(categoryName, failureType)
   if type(categoryName) ~= "string" or type(failureType) ~= "string" then
     return false
@@ -76,8 +96,8 @@ local function looksLikeMaintenancePowertrainFailure(categoryName, partCondition
   for _, deviceState in pairs(powertrainState) do
     if type(deviceState) == "table" then
       if categoryName == "engine" then
-        if deviceState.isBroken == true or type(deviceState.thermals) == "table" or deviceState.damageFrictionCoef ~= nil or
-            deviceState.damageDynamicFrictionCoef ~= nil or deviceState.damageIdleAVReadErrorRangeCoef ~= nil then
+        if deviceState.rlsMaintenanceFailure == true or (deviceState.isBroken == true and deviceState.damageFrictionCoef == 2.5 and
+            deviceState.damageDynamicFrictionCoef == 3.5 and deviceState.damageIdleAVReadErrorRangeCoef == 32) then
           return true
         end
       elseif categoryName == "radiator" then
@@ -101,6 +121,14 @@ end
 local function sanitizeMaintenanceConditionEntry(categoryName, partCondition, hasMaintenanceMarker)
   if type(partCondition) ~= "table" or not hasMaintenanceMarker then
     return false
+  end
+  if categoryName == "engine" and not looksLikeMaintenancePowertrainFailure(categoryName, partCondition) then
+    return false
+  end
+
+  local powertrainState = partCondition.integrityState and partCondition.integrityState.powertrain
+  for _, deviceState in pairs(type(powertrainState) == 'table' and powertrainState or {}) do
+    if type(deviceState) == 'table' and type(deviceState.rlsFuelEngineState) == 'table' then return false end
   end
 
   local didSanitize = false
@@ -127,6 +155,8 @@ local function sanitizeMaintenanceConditionEntry(categoryName, partCondition, ha
 end
 
 local function sanitizeMaintenancePartConditionsForVehicle(vehicleData, partConditions)
+  -- Inventory saves keep number keys, but conditions copied in from a JSON save can hold text gear keys.
+  partConditionCompatibility.sanitizeSynchroWearInConditions(partConditions)
   partConditionCompatibility.normalizeEmptyIntegrityStates(partConditions)
   if type(vehicleData) ~= "table" or type(partConditions) ~= "table" then
     return partConditions
@@ -176,6 +206,7 @@ local function sanitizeMaintenancePartConditionsForVehicle(vehicleData, partCond
 end
 
 M.repairCrashDamage = repairPartConditions
+M.repairVehicle = repairVehicle
 M.isMaintenanceFailureType = isMaintenanceFailureType
 M.looksLikeMaintenancePowertrainFailure = looksLikeMaintenancePowertrainFailure
 M.sanitizeMaintenanceConditionEntry = sanitizeMaintenanceConditionEntry

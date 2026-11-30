@@ -1,3 +1,7 @@
+<!-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul ; additional permission: licenses/RLS-BeamNG-Permission.txt
+     Copyright (C) RLS Modding
+     SPDX-License-Identifier: AGPL-3.0-only -->
+
 <template>
   <EntryOverlayPopup :active="visible" :can-cancel="!busy" @cancel="close" @leave="leaveRepair">
     <Transition name="roadside-repair">
@@ -204,7 +208,7 @@ onBeforeUnmount(() => {
 .roadside-repair-backdrop {
   position: absolute;
   inset: 0;
-  background: rgba(0, 0, 0, 0.35);
+  background: rgba(0, 0, 0, 0.55);
 }
 
 .roadside-repair-panel {
@@ -213,7 +217,9 @@ onBeforeUnmount(() => {
   width: min(24em, calc(100vw - 3em));
   gap: 0.8em;
   padding: 1em 1em 0.9em;
-  background: rgba(21, 21, 23, 0.95);
+  // Solid fill: the entry prompt sits right behind this dialog and any see-through
+  // fill lets its text show inside the option rows.
+  background: var(--page);
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 14px 40px rgba(0, 0, 0, 0.45);
   color: #fff;
   outline: none;

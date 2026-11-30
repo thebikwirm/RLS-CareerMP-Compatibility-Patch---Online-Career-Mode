@@ -3,6 +3,9 @@
 -- This Source Code Form is subject to the terms of the bCDDL, v. 1.1.
 -- If a copy of the bCDDL was not distributed with this
 -- file, You can obtain one at http://beamng.com/bCDDL-1.1.txt
+
+-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul
+-- RLS modifications: Copyright (C) RLS Modding
 -- Fork of stock lua/ge/extensions/career/modules/vehiclePerformance.lua (BeamNG 0.40).
 local M = {}
 
@@ -588,14 +591,14 @@ end
 
 local function getAggregateScoresFromVehId(inventoryId)
   local vehicle = overhaul_career_garage_inventory.getVehicles()[inventoryId]
-  local certificationData = vehicle.certificationData
+  local certificationData = vehicle and vehicle.certificationData
   if not certificationData then return end
   return extensions.gameplay_vehiclePerformance.getAggregateScores(certificationData)
 end
 
 local function getVehicleClass(inventoryId)
   local vehicle = overhaul_career_garage_inventory.getVehicles()[inventoryId]
-  local certificationData = vehicle.certificationData
+  local certificationData = vehicle and vehicle.certificationData
   if not certificationData then return end
   return extensions.gameplay_vehiclePerformance.getClassFromData(certificationData)
 end

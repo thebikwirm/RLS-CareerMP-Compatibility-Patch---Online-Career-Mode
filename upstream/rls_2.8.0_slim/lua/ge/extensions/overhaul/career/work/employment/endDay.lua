@@ -1,5 +1,9 @@
 -- Finishing, holding, quitting and abandoning company shifts.
 -- Reading order: shift finish, yard return, End Day, held shifts, cargo abandonment and construction.
+local recordShift = require("overhaul/lib/progression/logbookFeed").register("overhaul.shiftCompleted", {
+  title = "Shift completed", label = "Employment", icon = "deliveryTruck"
+}, "career/work/employment/endDay.lua")
+
 local part = {}
 
 -- Shared helpers ---------------------------------------------------------------------------------
@@ -87,10 +91,18 @@ local function addFinishShiftApi(api, inputs)
     local terminateAfterSettlement = state.shift and state.shift.pendingDamageTermination
     inputs.persistence.touchLastWorkAt()
     inputs.persistence.flushEmploymentCache()
+    local completedShift = state.shift
     local total, wages, bonus = settlement.payEscrow()
     if total == nil then
       state.ignoreCompanyDamageStrikes = previousDamageSuppression
       return false
+    end
+    if completedShift then
+      local definition = shared.kindDefinition and shared.kindDefinition(completedShift.jobKind)
+      recordShift({name = definition and definition.label or completedShift.jobKind or "Work",
+        facts = {{label = "Job", value = definition and definition.label or completedShift.jobKind},
+          {label = "Wages", value = wages, kind = "money"}, {label = "Bonus", value = bonus, kind = "money"},
+          {label = "Status", value = "Shift settled"}}, money = total})
     end
     releaseShiftWork(terminateAfterSettlement)
     if endingPassengerShift then clearPassengerRoute() end

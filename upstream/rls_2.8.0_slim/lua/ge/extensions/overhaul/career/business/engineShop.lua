@@ -1,5 +1,9 @@
 -- Engine-shop warehouse, production lines, upgrades, saved records and supply pickups.
 -- Read config, state, parts, helpers, persistence, line rules, certification, supply, UI payloads, lifecycle, developer tools, the public API, then game hooks.
+local recordCertification = require("overhaul/lib/progression/logbookFeed").register("overhaul.engineCertified", {
+  title = "Engine certification completed", label = "Engine Works", icon = "engine"
+}, "career/business/engineShop.lua")
+
 local M = {}
 
 local calendar = require("overhaul/lib/world/calendar")
@@ -7,15 +11,18 @@ local devConsole = require("overhaul/lib/lifecycle/devConsolePolicy")
 local capabilities = require("overhaul/lib/platform/capabilities")
 local saveState = require("overhaul/lib/business/saveState")
 local levelData = require("overhaul/lib/world/levelData")
+local recipeRules = require("overhaul/career/parts/engines/enginePackages/packages/recipes")
 
 -- Config ---------------------------------------------------------------------------------------------
 
 local config = {
   SHOP_TYPE = "engineShop",
-  SAVE_VERSION = 3,
+  SAVE_VERSION = 4,
   SAVE_FILE = "engineShops.json",
   STARTING_WAREHOUSE = 15,
   LINE_SLOTS = 3,
+  BRAND_PRICE_BONUS_MAX = 0.10,
+  PRODUCT_PRICE_BONUS_MAX = 0.05,
   FRESH_VALUE_MARKET_MULTIPLIER = 1.55,
   LANDED_COST_FLOOR_MULTIPLIER = 1.15,
   CERTIFICATION_DURATION_SECONDS = 600,
@@ -238,12 +245,21 @@ local function normalizeReservations(state)
   end
 end
 
+local function refreshHardwareIdentity(blueprint)
+  if blueprint.hardwareIdentityVersion ~= 1 or not blueprint.hardwareIdentity then
+    blueprint.hardwareIdentity = overhaul_career_parts_engines_engineCertification.computeHardwareIdentity(blueprint.recipe)
+    blueprint.hardwareIdentityVersion = 1
+  end
+  return blueprint.hardwareIdentity
+end
+
 local function normalizeState(id, state)
   local loadedVersion = math.max(1, math.floor(tonumber(state and state.version) or 1))
   state = migrateLegacyState(id, type(state) == "table" and state or {})
   state.id = tostring(id)
   state.version = config.SAVE_VERSION
   state.blueprints = type(state.blueprints) == "table" and state.blueprints or {}
+  state.deletedBlueprintSignatures = type(state.deletedBlueprintSignatures) == "table" and state.deletedBlueprintSignatures or nil
   state.certificationJobs = type(state.certificationJobs) == "table" and state.certificationJobs or {}
   state.rawStock = type(state.rawStock) == "table" and state.rawStock or {}
   state.reservations = type(state.reservations) == "table" and state.reservations or {}
@@ -258,12 +274,37 @@ local function normalizeState(id, state)
   normalizeCertificationJobs(state, loadedVersion)
   normalizeSalesFields(state, loadedVersion)
   normalizeReservations(state)
+  for _, blueprint in pairs(state.blueprints) do refreshHardwareIdentity(blueprint) end
   return state
+end
+
+-- Keep player records and inventory intact. Only authority to manufacture/list
+-- is suspended if the same recipe no longer passes the resolved physics limit.
+local function refreshCertifications(state)
+  local certifier = overhaul_career_parts_engines_engineCertification
+  for _, blueprint in pairs(state.blueprints) do
+    blueprint.certification = blueprint.certification or {}
+    certifier.refreshAnalysis(blueprint.certification, blueprint.recipe)
+    if blueprint.removed or blueprint.certification.status ~= "passed" then
+      blueprint.listed = false
+      for _, line in ipairs(state.lines) do
+        if tostring(line.blueprintId) == tostring(blueprint.id) then line.running = false end
+      end
+    end
+  end
+  for _, job in pairs(state.certificationJobs) do
+    if not job.completed then
+      local status = job.status
+      certifier.refreshAnalysis(job, job.recipe)
+      job.status = status
+    end
+  end
 end
 
 function ownerServices.ensureState(id)
   id = tostring(id)
   if not shop.states[id] then shop.states[id] = normalizeState(id, {}) end
+  refreshCertifications(shop.states[id])
   return shop.states[id]
 end
 
@@ -312,6 +353,7 @@ local function loadData()
   local data = savePath and jsonReadFile(saveState.featureFilePath(savePath, config.SAVE_FILE)) or {}
   for id, state in pairs(data and data.states or {}) do
     state = normalizeState(id, state)
+    refreshCertifications(state)
     shop.states[tostring(id)] = state
     for _, blueprint in pairs(state.blueprints) do services.sales.normalizeBlueprintPrice(blueprint, state) end
     overhaul_career_parts_engines_enginePackages.repairManufacturedPackageYears(state.manufacturedPackageIds)
@@ -359,8 +401,21 @@ function ownerServices.warehouseUsed(id, state)
   return rawCount(state) + reservationCount(state) + #ownerServices.warehousePackages(id)
 end
 
-local function findBlueprintBySignature(state, signature)
-  for _, blueprint in pairs(state.blueprints) do if tostring(blueprint.recipeSignature) == tostring(signature) then return blueprint end end
+-- Saved signatures are lookup hints: different hardware can share a legacy hash.
+local function findBlueprintByRecipe(state, recipe)
+  for _, blueprint in pairs(state.blueprints) do
+    if tostring(blueprint.recipeSignature) == tostring(recipe.signature) and recipeRules.recipesMatch(blueprint.recipe, recipe) then return blueprint end
+  end
+end
+
+local function certificationMatchesRecipe(state, certification, recipe)
+  if not recipe or tostring(recipe.signature) ~= tostring(certification.recipeSignature) then return false end
+  if certification.recipe then return recipeRules.recipesMatch(certification.recipe, recipe) end
+  -- A legacy tag cannot prove a second product beside a colliding recipe.
+  for _, blueprint in pairs(state.blueprints) do
+    if tostring(blueprint.recipeSignature) == tostring(recipe.signature) then return false end
+  end
+  return true
 end
 
 function ownerServices.lineDuration(line) return config.LINE_DURATION_SECONDS[(line.upgrades.speed or 0) + 1] end
@@ -376,6 +431,8 @@ local function assignLineBlueprint(id, lineId, blueprintId)
   local line, blueprint = state.lines[lineId], state.blueprints[tostring(blueprintId)]
   if not line or lineId > ownerServices.lineCapacity(state) then return {success = false, message = "That production line is locked."} end
   if not blueprint then return {success = false, message = "Select a certified engine blueprint."} end
+  if blueprint.removed then return {success = false, message = "Restore this blueprint before assigning it to production."} end
+  if blueprint.certification.status ~= "passed" then return {success = false, message = blueprint.certification.reason or "This blueprint no longer passes its torque limit. Keep it and certify a revised engine package."} end
   if line.attemptStarted and tostring(line.blueprintId) ~= tostring(blueprintId) then
     return {success = false, message = "Stop after the current attempt before changing this line's blueprint."}
   end
@@ -390,6 +447,11 @@ local function setLineRunning(id, lineId, running)
   lineId = tonumber(lineId)
   local line = state.lines[lineId]
   if not line or lineId > ownerServices.lineCapacity(state) then return {success = false, message = "That production line is locked."} end
+  if running and line.blueprintId then
+    local blueprint = state.blueprints[tostring(line.blueprintId)]
+    if blueprint and blueprint.removed then return {success = false, message = "Restore this blueprint before starting production."} end
+    if not blueprint or blueprint.certification.status ~= "passed" then return {success = false, message = "This blueprint needs a passing certification before production can resume."} end
+  end
   if running and not line.blueprintId then return {success = false, message = "Choose a certified engine blueprint first."} end
   if running and line.broken then return {success = false, message = "Overhaul this line before restarting it."} end
   line.running = running == true
@@ -439,6 +501,7 @@ end
 local function processAttempt(id, state, line, forcedSuccess, forcedBreakdown)
   local blueprintId = tostring(line.blueprintId or "")
   local blueprint = state.blueprints[blueprintId]
+  if blueprint and blueprint.removed then return false end
   if not blueprint or (state.rawStock[blueprintId] or 0) <= 0 then
     line.attemptStarted = false
     line.progressSeconds = 0
@@ -489,16 +552,22 @@ end
 
 -- A passed engine becomes a blueprint once; a repeat pass for the same recipe reuses it.
 local function certifiedBlueprint(state, job, packageId)
-  local blueprint = findBlueprintBySignature(state, job.recipeSignature)
-  if blueprint then return blueprint end
+  services.blueprints.clearRecipeExclusion(state, job.recipe)
+  local blueprint = findBlueprintByRecipe(state, job.recipe)
+  if blueprint then
+    blueprint.certification = {status = "passed", analysisVersion = job.analysisVersion, contentFingerprint = job.contentFingerprint, peakHorsepower = job.peakHorsepower, peakTorque = job.peakTorque,
+      rating = job.rating, torqueLimit = job.torqueLimit, limiterRpm = job.limiterRpm, samples = deepcopy(job.samples)}
+    return blueprint
+  end
   local blueprintId = tostring(state.nextBlueprintId)
   state.nextBlueprintId = state.nextBlueprintId + 1
   blueprint = {id = blueprintId, name = job.packageName, recipe = deepcopy(job.recipe), recipeSignature = job.recipeSignature,
-    freshValue = job.freshValue, certification = {peakHorsepower = job.peakHorsepower, peakTorque = job.peakTorque,
-      rating = job.rating, limiterRpm = job.limiterRpm, samples = deepcopy(job.samples)}, listed = false,
+    freshValue = job.freshValue, certification = {status = "passed", analysisVersion = job.analysisVersion, contentFingerprint = job.contentFingerprint, peakHorsepower = job.peakHorsepower, peakTorque = job.peakTorque,
+      rating = job.rating, torqueLimit = job.torqueLimit, limiterRpm = job.limiterRpm, samples = deepcopy(job.samples)}, listed = false,
     price = math.max(1, math.floor(job.freshValue * config.FRESH_VALUE_MARKET_MULTIPLIER + 0.5)), awareness = 0, createdAt = job.completedAt,
     sourcePackageId = tostring(packageId)}
   state.blueprints[blueprintId] = blueprint
+  refreshHardwareIdentity(blueprint)
   return blueprint
 end
 
@@ -509,14 +578,18 @@ local function completeCertification(id, state, packageId, job)
   local package = overhaul_career_parts_engines_enginePackages.getPackage(packageId)
   if package then
     overhaul_career_parts_engines_enginePackages.setEngineShopCertification(packageId, {status = job.result, businessId = tostring(id),
-      recipeSignature = job.recipeSignature, completedAt = job.completedAt, fee = job.fee, peakHorsepower = job.peakHorsepower,
-      peakTorque = job.peakTorque, rating = job.rating, limiterRpm = job.limiterRpm, samples = job.samples})
+      recipeSignature = job.recipeSignature, recipe = deepcopy(job.recipe), analysisVersion = job.analysisVersion, contentFingerprint = job.contentFingerprint, reason = job.reason, completedAt = job.completedAt, fee = job.fee, peakHorsepower = job.peakHorsepower,
+      peakTorque = job.peakTorque, rating = job.rating, torqueLimit = job.torqueLimit, limiterRpm = job.limiterRpm, samples = job.samples})
   end
+  recordCertification({detail = (job.packageName or "Engine package") .. " / " .. tostring(job.result)
+    .. string.format(" / %.0f hp / %.0f Nm", job.peakHorsepower or 0, job.peakTorque or 0)})
   if job.result == "passed" then
     job.blueprintId = certifiedBlueprint(state, job, packageId).id
     notify("success", "Engine certification passed", string.format("%s is certified at %.0f hp and %.0f Nm.", job.packageName, job.peakHorsepower, job.peakTorque))
+  elseif job.result == "unknown" then
+    notify("warning", "Rating unknown", job.reason or "The engine rating could not be resolved. The stored package was returned intact.")
   else
-    notify("error", "Engine certification failed", job.packageName .. " exceeded its declared torque or RPM limit. The stored package was returned intact with a Failed tag.")
+    notify("error", "Engine certification failed", job.packageName .. " exceeded its resolved torque limit. The stored package was returned intact with a Failed tag.")
   end
 end
 
@@ -543,7 +616,7 @@ local function startCertification(id, packageId)
   if not freshValue then return {success = false, message = recipe or "The package value could not be calculated."} end
   local signature = recipe.signature or overhaul_career_parts_engines_enginePackages.computeRecipeSignature(recipe)
   local data, certError = recipeCertificationData(recipe)
-  if not data then return {success = false, message = certError} end
+  if not data or data.result == "unknown" then return {success = false, message = certError or data.reason} end
   local fee = math.max(1, math.floor(freshValue * 0.05 + 0.5))
   if not ownerServices.pay(id, fee, "Engine certification", "10 active-minute stored-package certification") then
     return {success = false, message = "The Engine Works account cannot cover the certification fee."}
@@ -551,11 +624,11 @@ local function startCertification(id, packageId)
   local absolute = ownerServices.nowWorldMinutes()
   local job = {packageId = tostring(packageId), packageName = package.name, recipe = recipe, recipeSignature = signature,
     freshValue = freshValue, fee = fee, submittedAt = absolute, durationSeconds = config.CERTIFICATION_DURATION_SECONDS,
-    progressSeconds = 0, status = "pending", result = data.result,
-    peakHorsepower = data.peakHorsepower, peakTorque = data.peakTorque, rating = data.rating, limiterRpm = data.limiterRpm, samples = data.samples}
+    progressSeconds = 0, status = "pending", result = data.result, analysisVersion = data.analysisVersion, contentFingerprint = data.contentFingerprint,
+    peakHorsepower = data.peakHorsepower, peakTorque = data.peakTorque, rating = data.rating, torqueLimit = data.torqueLimit, limiterRpm = data.limiterRpm, samples = data.samples}
   state.certificationJobs[tostring(packageId)] = job
   overhaul_career_parts_engines_enginePackages.setEngineShopCertification(packageId, {status = "pending", businessId = tostring(id),
-    recipeSignature = signature, submittedAt = absolute, durationSeconds = config.CERTIFICATION_DURATION_SECONDS, progressSeconds = 0, fee = fee})
+    recipeSignature = signature, recipe = deepcopy(recipe), submittedAt = absolute, durationSeconds = config.CERTIFICATION_DURATION_SECONDS, progressSeconds = 0, fee = fee})
   return {success = true, message = string.format("%s entered certification for $%d. It will finish in 10 active minutes.", package.name, fee)}
 end
 
@@ -664,6 +737,8 @@ local function orderRawMaterials(id, blueprintId, quantity)
   local blueprint = state.blueprints[tostring(blueprintId)]
   quantity = math.max(1, math.floor(tonumber(quantity) or 1))
   if not blueprint then return {success = false, message = "Choose a certified engine blueprint."} end
+  if blueprint.removed then return {success = false, message = "Restore this blueprint before ordering more material."} end
+  if blueprint.certification.status ~= "passed" then return {success = false, message = blueprint.certification.reason or "This blueprint needs a passing certification before ordering more material."} end
   if ownerServices.warehouseUsed(id, state) + quantity > ownerServices.warehouseCapacity(state) then return {success = false, message = "The shared warehouse lacks enough unreserved spots."} end
   local facility = ownerServices.currentFacility(id)
   local source, destination, supplier = services.supply.endpoints(facility)
@@ -705,6 +780,7 @@ local function installWarehousePackage(id, packageId)
     productRevisionId = package.productRevisionId, blueprintId = package.blueprintId}
   local personal, transferError = overhaul_career_parts_engines_enginePackages.transferBusinessPackageToPersonal(packageId)
   if not personal then return {success = false, message = transferError or "The warehouse engine could not be moved into personal ownership."} end
+  local finishInstall = services.blueprints.beginWarehouseInstall(id, businessFields.blueprintId or businessFields.productRevisionId)
   local started, returned = false, false
   -- A failed install puts the engine back in the warehouse; the message only follows a start that was already announced.
   local function returnToWarehouse()
@@ -719,8 +795,11 @@ local function installWarehousePackage(id, packageId)
   end
   local installError
   started, installError = overhaul_career_parts_engines_enginePackages.installPackageIntoVehicle(personal.id, vehicle.inventoryId,
-    function(success) if not success then returnToWarehouse() end end)
+    function(success)
+      if finishInstall() and not success then returnToWarehouse() end
+    end)
   if not started then
+    finishInstall()
     returnToWarehouse()
     return {success = false, message = installError or "The engine installation could not start."}
   end
@@ -893,11 +972,12 @@ local function packageCard(package, state)
     certification.remainingSeconds = math.max(0, certification.durationSeconds - certification.progressSeconds)
   end
   local recipe = overhaul_career_parts_engines_enginePackages.getRecipeFromPackage(package)
-  local blueprint = recipe and findBlueprintBySignature(state, recipe.signature)
+  local blueprint = recipe and findBlueprintByRecipe(state, recipe)
   return {id = tostring(package.id), name = package.name, engineName = package.rootEngineNiceName or package.rootEngineName,
     status = status, installedInventoryId = installedId, missingCount = missing, stored = status == "stored",
     freshValue = freshValue or 0, certificationFee = math.floor((freshValue or 0) * 0.05 + 0.5),
-    certification = certification, certified = blueprint ~= nil, blueprintId = blueprint and blueprint.id,
+    certification = certification, certified = blueprint ~= nil and blueprint.certification.status == "passed", blueprintId = blueprint and blueprint.id,
+    blueprintDeleted = recipe and services.blueprints.isRecipeExcluded(state, recipe) or false,
     thumbnail = overhaul_career_parts_engines_enginePackages.getPackageThumbnailPath(package.id),
     dirtyDate = package.thumbnailAt or package.updatedAt or 0}
 end
@@ -906,18 +986,24 @@ end
 local function reconcileCertifiedPackages(state)
   for _, package in ipairs(overhaul_career_parts_engines_enginePackages.listPackages({ownerType = "personal"})) do
     local certification = package.engineShopCertification
+    local recipe = certification and overhaul_career_parts_engines_enginePackages.getRecipeFromPackage(package)
+    if certification and certification.status ~= "pending" then
+      overhaul_career_parts_engines_engineCertification.refreshAnalysis(certification, recipe)
+    end
     if certification and certification.status == "passed" and certification.recipeSignature and
-        not findBlueprintBySignature(state, certification.recipeSignature) then
-      local freshValue, recipe = overhaul_career_parts_engines_enginePackages.getFreshPackageValue(package)
-      if freshValue and recipe and tostring(recipe.signature) == tostring(certification.recipeSignature) then
+        certificationMatchesRecipe(state, certification, recipe) and
+        not services.blueprints.isRecipeExcluded(state, recipe) and not findBlueprintByRecipe(state, recipe) then
+      local freshValue = overhaul_career_parts_engines_enginePackages.getFreshPackageValue(package)
+      if freshValue then
         local blueprintId = tostring(state.nextBlueprintId)
         state.nextBlueprintId = state.nextBlueprintId + 1
         state.blueprints[blueprintId] = {id = blueprintId, name = package.name, recipe = recipe,
           recipeSignature = recipe.signature, freshValue = freshValue,
-          certification = {peakHorsepower = certification.peakHorsepower, peakTorque = certification.peakTorque,
-            rating = certification.rating, limiterRpm = certification.limiterRpm, samples = deepcopy(certification.samples or {})},
+          certification = {status = "passed", analysisVersion = certification.analysisVersion, contentFingerprint = certification.contentFingerprint, peakHorsepower = certification.peakHorsepower, peakTorque = certification.peakTorque,
+            rating = certification.rating, torqueLimit = certification.torqueLimit, limiterRpm = certification.limiterRpm, samples = deepcopy(certification.samples or {})},
           listed = false, price = math.max(1, math.floor(freshValue * config.FRESH_VALUE_MARKET_MULTIPLIER + 0.5)), awareness = 0,
           createdAt = certification.completedAt or os.time(), sourcePackageId = tostring(package.id)}
+        refreshHardwareIdentity(state.blueprints[blueprintId])
       end
     end
   end
@@ -958,6 +1044,7 @@ local function blueprintCards(id, state)
     local copy = deepcopy(blueprint)
     copy.finishedCount = #ownerServices.warehousePackages(id, blueprint.id)
     copy.rawCount = state.rawStock[tostring(blueprint.id)] or 0
+    copy.deleteBlockedReason = services.blueprints.deleteBlockedReason(id, state, blueprint)
     copy.landedCost = services.sales.landedCost(blueprint, state.lines)
     copy.marketValue = math.floor((copy.freshValue or 1) * config.FRESH_VALUE_MARKET_MULTIPLIER + 0.5)
     copy.suggestedPrice = math.floor(services.sales.supportedMarketPrice(blueprint, copy.landedCost, state) + 0.5)
@@ -1091,6 +1178,7 @@ end
 -- Parts ----------------------------------------------------------------------------------------------
 
 services.sales = require("overhaul/career/business/engineShop/sales").new({config = config, host = ownerServices})
+services.blueprints = require("overhaul/career/business/engineShop/blueprints").new({host = ownerServices, sales = services.sales, owned = owned})
 
 services.supply = require("overhaul/career/business/engineShop/supply").new({
   shop = shop, host = ownerServices, owned = owned, generator = generator,
@@ -1124,7 +1212,7 @@ local function resetBusinessForSale(id)
   return true
 end
 
-local businessObject = {businessType = config.SHOP_TYPE, resaleMultiplier = 1,
+local businessObject = {businessType = config.SHOP_TYPE,
   features = {bankAccount = true, inventory = false, finances = true, skillTrees = false, personalVehicle = true,
     xpSystem = false, operatingCosts = false},
   getUIData = getUIData, getLiquidationValue = getLiquidationValue, getMaxPulledOutVehicles = function() return 0 end,
@@ -1259,6 +1347,15 @@ end
 
 -- Public API -----------------------------------------------------------------------------------------
 
+-- Owner brief is available before ownership and has no shop-state side effects.
+M.getBriefData = function()
+  return {
+    brandPriceBonus = config.BRAND_PRICE_BONUS_MAX,
+    productPriceBonus = config.PRODUCT_PRICE_BONUS_MAX,
+    maxSaleSeconds = config.ENGINE_SALE_MAX_SECONDS
+  }
+end
+
 M.getUIData = getUIData
 M.openMenu = openMenu
 M.getMaxPulledOutVehicles = function() return 0 end
@@ -1270,6 +1367,8 @@ M.purchaseLineUpgrade = purchaseLineUpgrade
 M.overhaulLine = overhaulLine
 M.setBlueprintListed = services.sales.setBlueprintListed
 M.setBlueprintPrice = services.sales.setBlueprintPrice
+M.setBlueprintRemoved = services.blueprints.setBlueprintRemoved
+M.deleteBlueprint = services.blueprints.deleteBlueprint
 M.orderRawMaterials = orderRawMaterials
 M.junkWarehousePackage = junkWarehousePackage
 M.installWarehousePackage = installWarehousePackage
@@ -1309,27 +1408,65 @@ function M.onRlsFreeroamRaceResultFinalized(payload)
       if tonumber(vehId) == tonumber(payload.vehicleId) then inventoryId = candidateId break end
     end
   end
+  inventoryId = tonumber(inventoryId)
   if not inventoryId then return end
-  local installed
-  for _, package in ipairs(overhaul_career_parts_engines_enginePackages.listPackages({ownerType = "personal"})) do
-    if tonumber(package.installedInventoryId) == tonumber(inventoryId) then installed = package break end
-  end
-  if not installed then return end
-  local recipe = overhaul_career_parts_engines_enginePackages.getRecipeFromPackage(installed)
-  if not recipe then return end
-  local signature = recipe.signature
+  local blueprints = {}
   for id, state in pairs(shop.states) do
     if owned(id) then
-      local blueprint = findBlueprintBySignature(state, signature)
-      if blueprint and blueprint.listed then
-        blueprint.awareness = math.min(100, (blueprint.awareness or 0) + 30 * (1 - (blueprint.awareness or 0) / 100))
-        notify("success", "Engine promotion complete", string.format("%s awareness increased to %.0f.", blueprint.name, blueprint.awareness))
+      for _, blueprint in pairs(state.blueprints) do
+        if blueprint.listed then blueprints[#blueprints + 1] = blueprint end
       end
     end
   end
+  if #blueprints == 0 then return end
+  local installed, related, partInventory
+  for _, package in ipairs(overhaul_career_parts_engines_enginePackages.listPackages({ownerType = "personal"})) do
+    local inVehicle = tonumber(package.installedInventoryId) == tonumber(inventoryId)
+    if inVehicle then installed = package end
+    -- A part replacement clears the package link, but its physical root can remain installed.
+    if not inVehicle and package.tree and package.tree.partId then
+      partInventory = partInventory or overhaul_career_parts_partInventory.getInventory()
+      local root = partInventory[tonumber(package.tree.partId) or package.tree.partId]
+      inVehicle = root and tonumber(root.location) == tonumber(inventoryId)
+    end
+    if inVehicle then
+      local packageIdentity = overhaul_career_parts_engines_engineCertification.computeHardwareIdentity(
+        overhaul_career_parts_engines_enginePackages.getRecipeFromPackage(package))
+      for _, blueprint in ipairs(blueprints) do
+        if (blueprint.sourcePackageId and tostring(blueprint.sourcePackageId) == tostring(package.id))
+          or (packageIdentity and refreshHardwareIdentity(blueprint) == packageIdentity) then related = true break end
+      end
+    end
+  end
+  local recipe, recipeReason
+  if installed then
+    recipe, recipeReason = overhaul_career_parts_engines_enginePackages.getRecipeFromPackage(installed)
+  else
+    recipe, recipeReason = overhaul_career_parts_engines_enginePackages.getInstalledEngineRecipe(inventoryId)
+  end
+  local identity, reason = overhaul_career_parts_engines_engineCertification.computeHardwareIdentity(recipe)
+  if not identity then
+    if related then notify("warning", "Engine promotion unavailable", recipeReason or reason or "Engine hardware could not be identified.") end
+    return
+  end
+  local promoted = false
+  for _, blueprint in ipairs(blueprints) do
+    if refreshHardwareIdentity(blueprint) == identity then
+      promoted = true
+      blueprint.awareness = math.min(100, (blueprint.awareness or 0) + 30 * (1 - (blueprint.awareness or 0) / 100))
+      notify("success", "Engine promotion complete", string.format("%s awareness increased to %.0f.", blueprint.name, blueprint.awareness))
+    end
+  end
+  if related and not promoted then
+    notify("warning", "Engine promotion unavailable", "Different engine hardware than the certified blueprint.")
+  end
 end
 
+-- Engine packages cancel their callback at mission teardown, including map travel.
+M.onClientEndMission = services.blueprints.reset
+
 function M.onCareerActivated()
+  services.blueprints.reset()
   services.supply.reset()
   shopZones = {mapId = nil, byBusiness = {}}
   loadData()

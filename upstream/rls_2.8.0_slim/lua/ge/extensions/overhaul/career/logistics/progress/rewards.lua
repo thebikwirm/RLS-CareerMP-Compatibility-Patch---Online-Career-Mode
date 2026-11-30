@@ -1,3 +1,10 @@
+-- This Source Code Form is subject to the terms of the bCDDL, v. 1.1.
+-- If a copy of the bCDDL was not distributed with this
+-- file, You can obtain one at http://beamng.com/bCDDL-1.1.txt
+
+-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul
+-- RLS modifications: Copyright (C) RLS Modding
+
 -- Reward normalization, logistics bonuses, branch animation and popup sanitizing.
 -- Read mergeDefaults, normalizeRewardKey, normalizeRewardTable, getLogisticsMoneyBonusState, applyLogisticsMoneyBonusToEntry in order.
 
@@ -9,6 +16,9 @@ local rewards = {}
 
 -- Each progress owner captures its rule providers and owns its helpers and mutable popup tables.
 function rewards.new(inputs)
+  local deliveryText = require("overhaul/lib/logistics/resultTranslations")
+  local _tr = deliveryText.text
+  local core_locales = {contextTranslate = deliveryText.context}
   local skillLookup = require("overhaul/lib/progression/skillLookup")
   local xpConfig = inputs.xpConfig
   local balance = inputs.balance

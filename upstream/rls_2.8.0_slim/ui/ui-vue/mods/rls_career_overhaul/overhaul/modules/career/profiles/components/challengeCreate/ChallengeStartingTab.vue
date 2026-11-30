@@ -1,3 +1,7 @@
+<!-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul ; additional permission: licenses/RLS-BeamNG-Permission.txt
+     Copyright (C) RLS Modding
+     SPDX-License-Identifier: AGPL-3.0-only -->
+
 <template>
   <div class="ccm-tab-panel">
     <div class="ccm-grid2">
@@ -48,7 +52,8 @@
       <div class="ccm-field">
         <label>Payments{{ loansRequired ? ' *' : '' }}</label>
         <input v-bng-text-input v-model.number="loanPaymentsModel" type="number" :min="loansRequired ? 1 : 0" step="1" class="ccm-input" :class="{ 'ccm-required': loansRequired && !loanAmount }" />
-        <div class="ccm-hint">≈ {{ paymentsMinutes }} min • <BngIcon class="cur" :type="icons.beamCurrency" />{{ perPaymentDisplay }} per</div>
+        <div class="ccm-hint">Each payment <BngIcon class="cur" :type="icons.beamCurrency" />{{ perPaymentDisplay }}</div>
+        <div class="ccm-hint">Paid off in about {{ paymentsMinutes }} min</div>
       </div>
       </div>
     </div>
@@ -95,29 +100,17 @@ const loanPaymentsModel = computed({ get: () => props.loanPayments, set: value =
 }
 
 .ccm-debt-section {
-  background: rgba(239, 68, 68, 0.08);
-  border: 1px solid rgba(239, 68, 68, 0.25);
-  border-radius: 10px;
-  padding: 0.75em;
+  padding: var(--inset);
+  border-radius: var(--radius-panel);
+  background: var(--panel);
   display: flex;
   flex-direction: column;
   gap: 0.5em;
 }
 
-.ccm-debt-section .ccm-section-title {
-  color: #fca5a5;
-  margin-top: 0;
-  margin-bottom: 0.5em;
-}
-
-.ccm-required {
-  border-color: rgba(239, 68, 68, 0.6) !important;
-  background: rgba(239, 68, 68, 0.12) !important;
-}
-
-.ccm-required:focus {
-  border-color: rgba(239, 68, 68, 0.8) !important;
-  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.15) !important;
+// An empty required debt field: a red edge on the field only, the panel stays neutral.
+.ccm-input.ccm-required {
+  border-color: rgba(252, 165, 165, 0.6);
 }
 
 /* Game currency glyph before amounts; inherits colour/size. */

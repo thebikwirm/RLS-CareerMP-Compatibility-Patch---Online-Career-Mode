@@ -1,6 +1,9 @@
 -- This Source Code Form is subject to the terms of the bCDDL, v. 1.1.
 -- If a copy of the bCDDL was not distributed with this
 -- file, You can obtain one at http://beamng.com/bCDDL-1.1.txt
+
+-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul
+-- RLS modifications: Copyright (C) RLS Modding
 -- Fork of stock lua/ge/extensions/career/modules/delivery/vehicleOfferManager.lua (BeamNG 0.40).
 
 -- Owns vehicle-delivery offers, unlock information and offer reward preparation.
@@ -581,7 +584,7 @@ local function makeSpawnOfferSteps(offerId, fadeToBlack, postDelay, audience)
     if vehId then
       restorePlayerSeat()
       local veh = getObjectByID(vehId)
-      if veh then veh:delete() end
+      if veh then require('overhaul/lib/vehicles/removal').delete(veh) end
       vehId = nil
     end
     restorePlayerSeat()
@@ -613,7 +616,7 @@ local function makeSpawnOfferSteps(offerId, fadeToBlack, postDelay, audience)
           restorePlayerSeat()
         end
         local veh = getObjectByID(id)
-        if veh then veh:delete() end
+        if veh then require('overhaul/lib/vehicles/removal').delete(veh) end
         return
       end
       vehId = id

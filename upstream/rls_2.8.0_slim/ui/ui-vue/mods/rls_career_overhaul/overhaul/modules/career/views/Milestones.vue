@@ -5,6 +5,7 @@
     nav-scope="root"
     :nav-active="false"
     :breadcrumbs="breadcrumbItems"
+    :hide-breadcrumb-last-item="false"
     :heading="$translate.instant('ui.career.milestones.title')"
     :request-back="exit"
     :request-menu="exit"
@@ -86,7 +87,6 @@
                 v-for="(entry, index) in entries"
                 :key="entry.claimId"
                 :milestone="entry"
-                :isCondensed="false"
                 :bng-scoped-nav-autofocus="index === 0"
                 @claim="claimMilestone" />
             </BngList>
@@ -109,7 +109,7 @@ import { useRouteReady } from "@/services/routeReadiness"
 import { useScopedNav } from "@/services/scopedNav/api"
 import { $translate } from "@/services/translation"
 import CareerStatus from "../components/careerStatus.vue"
-import MilestoneCard from "@/modules/career/components/milestones/MilestoneCard.vue"
+import MilestoneCard from "../components/milestones/MilestoneCard.vue"
 
 const ROOT_SCOPE_ID = "root"
 const AUTO_FOCUS_SELECTOR = "[bng-scoped-nav-autofocus]"

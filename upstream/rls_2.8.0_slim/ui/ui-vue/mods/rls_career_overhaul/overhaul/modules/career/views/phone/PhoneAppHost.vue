@@ -1,12 +1,16 @@
+<!-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul ; additional permission: licenses/RLS-BeamNG-Permission.txt
+     Copyright (C) RLS Modding
+     SPDX-License-Identifier: AGPL-3.0-only -->
+
 <template>
   <div class="phone-app-host" :data-phone-app="appId">
     <component v-if="state === 'ready' && component" :is="component" :key="appId" :app="app" :call-lua="callModLua" />
-    <div v-else class="phone-app-host__message" role="status">
-      <template v-if="state === 'loading'">Loading...</template>
-      <template v-else-if="state === 'locked'">{{ lockedMessage }}</template>
-      <template v-else-if="state === 'missing'">This app is not available.</template>
-      <template v-else>This app could not be loaded. <button @click="load(appId)">Try again</button></template>
-    </div>
+    <div v-else-if="state === 'loading'" class="phone-app-host__message" role="status">Loading...</div>
+    <PhoneAppNotice v-else-if="state === 'locked'" :title="lockedTitle" :message="lockedMessage" />
+    <PhoneAppNotice v-else-if="state === 'missing'" :icon="icons.info" message="This app is not available." />
+    <PhoneAppNotice v-else :icon="icons.danger" message="This app could not be loaded.">
+      <button type="button" class="primary" @click="load(appId)">Try again</button>
+    </PhoneAppNotice>
   </div>
 </template>
 
@@ -92,6 +96,8 @@ function takePrepared(fullPath, appId) {
 <script setup>
 import { computed, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import { icons } from '@/common/components/base'
+import PhoneAppNotice from '../../components/phone/PhoneAppNotice.vue'
 import { callModLua } from '../../utils/installLuaBridgeFallbacks'
 
 defineOptions({ beforeRouteEnter: prepareNavigation, beforeRouteUpdate: prepareNavigation })
@@ -104,6 +110,7 @@ const app = ref(null)
 const component = shallowRef(null)
 const state = ref('loading')
 const lockedMessage = computed(() => app.value?.lockedMessage || DEFAULT_SKILL_LOCKED_MESSAGE)
+const lockedTitle = computed(() => app.value?.name ? `${app.value.name} is locked` : '')
 let generation = 0
 function apply(result) {
   app.value = result.app

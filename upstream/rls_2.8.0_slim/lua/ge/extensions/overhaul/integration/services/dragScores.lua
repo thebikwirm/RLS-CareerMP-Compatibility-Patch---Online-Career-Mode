@@ -3,6 +3,9 @@
 -- This Source Code Form is subject to the terms of the bCDDL, v. 1.1.
 -- If a copy of the bCDDL was not distributed with this
 -- file, You can obtain one at http://beamng.com/bCDDL-1.1.txt
+
+-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul
+-- RLS modifications: Copyright (C) RLS Modding
 -- Fork of stock lua/ge/extensions/gameplay/drag/saveSystem.lua (BeamNG 0.40).
 
 local M = {}
@@ -27,14 +30,14 @@ local function getDialData()
 end
 
 M.DEFAULT_TIMERS = {
-  { id = "reactionTime", label = "Reaction Time", shortLabel = "R/T", type = "distanceTimer", distance = 0.178, important = false },
-  { id = "time_60", label = "60 ft", shortLabel = "60'", type = "distanceTimer", distance = 18.288, important = false },
-  { id = "time_330", label = "330 ft", shortLabel = "330'", type = "distanceTimer", distance = 100.584, important = false },
-  { id = "time_1_8", label = "1/8 mile", shortLabel = "1/8", type = "distanceTimer", distance = 201.168, important = false },
-  { id = "time_1000", label = "1000 ft", shortLabel = "1000'", type = "distanceTimer", distance = 304.8, important = false },
-  { id = "time_1_4", label = "1/4 mile", shortLabel = "1/4", type = "distanceTimer", distance = 402.336, important = true },
-  { id = "velAt_1_8", label = "Speed at 1/8 mile", type = "velocity", distance = 201.168, important = false },
-  { id = "velAt_1_4", label = "Speed at 1/4 mile", type = "velocity", distance = 402.336, important = false },
+  { id = "reactionTime", label = "Reaction Time", labelKey = "ui.drag.winnerBy.reactionTime", shortLabel = "R/T", type = "distanceTimer", distance = 0.178, important = false },
+  { id = "time_60", label = "60 ft", labelKey = "ui.drag.winnerBy.time60", shortLabel = "60'", type = "distanceTimer", distance = 18.288, important = false },
+  { id = "time_330", label = "330 ft", labelKey = "ui.drag.winnerBy.time330", shortLabel = "330'", type = "distanceTimer", distance = 100.584, important = false },
+  { id = "time_1_8", label = "1/8 mile", labelKey = "ui.drag.winnerBy.time18", shortLabel = "1/8", type = "distanceTimer", distance = 201.168, important = false },
+  { id = "time_1000", label = "1000 ft", labelKey = "ui.drag.winnerBy.time1000", shortLabel = "1000'", type = "distanceTimer", distance = 304.8, important = false },
+  { id = "time_1_4", label = "1/4 mile", labelKey = "ui.drag.winnerBy.time14", shortLabel = "1/4", type = "distanceTimer", distance = 402.336, important = true },
+  { id = "velAt_1_8", label = "Speed at 1/8 mile", labelKey = "ui.drag.winnerBy.speedAt18", type = "velocity", distance = 201.168, important = false },
+  { id = "velAt_1_4", label = "Speed at 1/4 mile", labelKey = "ui.drag.winnerBy.speedAt14", type = "velocity", distance = 402.336, important = false },
 }
 
 local function createDefaultTimers()
@@ -68,6 +71,7 @@ local function normalizeTimersConfig(timersArray)
       table.insert(out, {
         id = id,
         label = t.label and tostring(t.label) or id,
+        labelKey = t.labelKey,
         type = t.type,
         distance = t.distance,
         important = important and (importantId == id),

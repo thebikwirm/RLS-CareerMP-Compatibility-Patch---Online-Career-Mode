@@ -9,6 +9,7 @@ local raceScoring = require('overhaul/lib/events/raceScoring')
 local burnoutConfig = require('overhaul/lib/events/burnoutConfig')
 local pullingConfig = require('overhaul/lib/events/pullingConfig')
 local eventHelpers = require('overhaul/lib/events/helpers')
+local eventArtwork = require('overhaul/lib/events/artwork')
 
 -- Config ------------------------------------------------------------------------------------------
 
@@ -166,8 +167,7 @@ end
 local function decorateBurnoutEventForUi(event, level)
   local out = {}
   for key, value in pairs(event) do out[key] = value end
-  out.thumbnail = event.thumbnail
-    or (level and ('/levels/' .. level .. '/facilities/freeroamEvents/' .. event.eventId .. '.jpg') or nil)
+  out.thumbnail = eventArtwork.resolve(level, event.eventId, event.thumbnail)
   return out
 end
 
@@ -488,7 +488,7 @@ local function demoEventFields(eventKey, merged, playerPos, levelId, demoSites, 
     hasWorldPos = worldPos ~= nil,
     position = pos,
     distance = distance,
-    thumbnail = '/levels/' .. levelId .. '/facilities/freeroamEvents/' .. eventKey .. '.jpg',
+    thumbnail = eventArtwork.resolve(levelId, eventKey, merged.thumbnail),
     currentVehicleBestTime = bestTime,
     demoStats = bestDemoStats,
     currentVehicleName = currentVehicle.name,
@@ -677,7 +677,7 @@ local function raceEvent(levelId, raceName, race, playerPos, currentVehicle, fle
     altRouteReward = race.altRoute and race.altRoute.reward,
     position = pos,
     distance = distance,
-    thumbnail = '/levels/' .. levelId .. '/facilities/freeroamEvents/' .. raceName .. '.jpg',
+    thumbnail = eventArtwork.resolve(levelId, raceName, race.thumbnail),
     currentVehicleBestTime = bestTime,
     currentVehicleBestScore = bestScore,
     currentVehicleBestPullDistance = bestPullDistance,

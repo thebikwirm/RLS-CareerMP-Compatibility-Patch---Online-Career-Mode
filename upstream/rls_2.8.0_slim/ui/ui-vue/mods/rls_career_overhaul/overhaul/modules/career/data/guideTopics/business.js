@@ -1,3 +1,7 @@
+// RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul ; additional permission: licenses/RLS-BeamNG-Permission.txt
+// Copyright (C) RLS Modding
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Private business walkthroughs retain the guide's topic order.
 export const businessTopics = [
   {
@@ -25,7 +29,7 @@ export const businessTopics = [
           'The facility is the business: garage lifts, customer fleet storage, shop bank account, and the business computer.',
           'Computer tabs are "Home", "Jobs", "Kits", "Inventory", "Techs", "Finances", and "Skill Trees". Accepting jobs, installing parts, saving kits, hiring techs, and spending upgrade XP all happen here.',
           'With a vehicle on a lift, the left sidebar shows "WORKSHOP" with "Parts" and "Tuning". Install work bills the shop account, not your personal wallet.',
-          'The "Tuning Shop" phone app is optional — not the hub. Unlock it with the "Shop App" skill in Quality Of Life on "Skill Trees". Until then the app shows "Unlock skill to use this app".',
+          'The "Tuning Shop" phone app is optional — not the hub. Unlock it with the "Shop App" skill in Quality Of Life on "Skill Trees". Until then the app is locked and names that skill.',
           'Phone tabs cover a subset: "Home" (active jobs, idle techs, balance), "Jobs" (accept, complete, or abandon remotely), "Techs", and "Finances". You cannot install parts or tune from the phone.',
         ],
       },

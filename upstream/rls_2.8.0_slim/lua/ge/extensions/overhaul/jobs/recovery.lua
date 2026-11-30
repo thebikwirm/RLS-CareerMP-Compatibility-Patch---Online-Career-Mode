@@ -1,20 +1,20 @@
 -- Off-road recovery offers, saved targets and completion rewards.
 -- Read config and state, named parts, saving and target phases, public operations, lifecycle and update.
+local recordJob = require("overhaul/lib/progression/logbookFeed").register("overhaul.recoveryCompleted", {
+  title = "Recovery completed", label = "Jobs", icon = "carCoins"
+}, "jobs/recovery.lua")
 local M = {}
 local vehicleCommands = require('overhaul/lib/vehicles/vehicleCommands')
 local scopeSubscriptions = require('overhaul/lib/ui/scopeSubscriptions')
 local shared = {}
 local parts = {}
-
 M.dependencies = {
   "util_configListGenerator"
 }
-
 local units = require('common/overhaul/units')
 local configListGenerator = require("util/configListGenerator")
 local sitesManager = require('overhaul/lib/world/sitesManager').sitesManager
 local routeFactory = require("/lua/ge/extensions/gameplay/route/route")
-
 -- Config ----------------------------------------------------------------------------------------
 
 local LOG_TAG = "offroadRecovery"
@@ -329,7 +329,7 @@ local function registerSaveFeatures()
       parts.persistence.ensureSaveDirectories(context.base, writer)
       return context.write(serializableStateFn())
     end,
-    restore = function(context) return context.read() end,
+    restore = function(context) return parts.persistence.withNumericGearKeys(context.read()) end,
   }))
   local function dispatch(context, operation, ...) return operation(context, ...) end
   saveFeatures.damage = assert(saveStore.feature('jobs.offroadRecoveryDamage', {
@@ -754,7 +754,9 @@ local function finishCompletion(job, finalConditions, isCurrent)
       fullReward = true
     }, "activity:recovery", {vehicleObjectId = payoutVehicleId}))
     -- Refusal historically completed the contract; changing that needs a separate behavior fix.
-    if paid ~= true then log("W", LOG_TAG, "Recovery payout refused: " .. tostring(problem)) end
+    if paid ~= true then log("W", LOG_TAG, "Recovery payout refused: " .. tostring(problem))
+    else recordJob({detail = tostring(job.brand or "") .. " " .. tostring(job.name or "Vehicle")
+      .. (job.rewardType == "vehicle" and " / Vehicle awarded" or ""), money = finalCash}) end
     -- Settlement must retire the contract before coupler cleanup yields or a save runs.
     parts.offers.removeJobFromState(job)
     local function afterCleanup()

@@ -1,3 +1,7 @@
+// RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul ; additional permission: licenses/RLS-BeamNG-Permission.txt
+// Copyright (C) RLS Modding
+// SPDX-License-Identifier: AGPL-3.0-only
+
 import { useBridge } from '@/bridge'
 
 /** Avatar tints, cycled by a stable hash of the person's name. */
@@ -62,6 +66,14 @@ export function mileageText(mileageMeters) {
   const meters = Number(mileageMeters)
   if (!Number.isFinite(meters) || meters <= 0) return '0 mi'
   return `${Math.round(meters / 1609.344).toLocaleString('en-US')} mi`
+}
+
+/**
+ * Estimated market value of a listing you can buy, at today's vehicle buy market.
+ * The asking price already includes that market, so compare against this value, as the purchase screen does.
+ */
+export function buyMarketValue(vehicle) {
+  return Number(vehicle?.marketValueAdjusted || vehicle?.marketValue || 0)
 }
 
 /**

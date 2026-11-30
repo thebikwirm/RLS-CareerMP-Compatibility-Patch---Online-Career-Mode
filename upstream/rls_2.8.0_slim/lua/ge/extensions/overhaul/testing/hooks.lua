@@ -3,6 +3,7 @@
 local M = {}
 local saveFinished, saveFailed, generation = 0, 0, 0
 local fixtureLocks, partialFixtures = {}, {}
+local pendingJobs = 0
 local ROOT = 'settings/cloud/overhaul/saves/'
 
 local function module(name)
@@ -41,7 +42,7 @@ local function async(ctx, fn, allowSwitch)
     if startSlot and not allowSwitch then assert(active() and slot() == startSlot, 'Career changed during action') end
   end
   extensions.load('core_jobsystem')
-  module('core_jobsystem').create(function(job)
+  local function run(job)
     local function wait(label, test, seconds)
       ctx.progress(label)
       local timer = hptimer()
@@ -72,7 +73,14 @@ local function async(ctx, fn, allowSwitch)
         while not ctx.cancelled() do job.sleep(0.1) end
       end
     else ctx.done(false, tostring(observed)) end
+  end
+  pendingJobs = pendingJobs + 1
+  local ok, err = pcall(module('core_jobsystem').create, function(job)
+    local success, message = xpcall(function() run(job) end, debug.traceback)
+    pendingJobs = pendingJobs - 1
+    if not success then log('E', 'overhaul_testing_hooks', message) end
   end, 0.01)
+  if not ok then pendingJobs = pendingJobs - 1; error(err) end
 end
 
 local function save(wait, alive, timeout)
@@ -628,6 +636,10 @@ end
 -- Registration follows lifecycle events; no idle frame callback or polling.
 M.onExtensionLoaded = register
 M.onBeamTestReady = register
+M.prepareForUnload = function() return pendingJobs == 0 end
 -- UI readiness is read from the current resolved router state, including late loads.
-M.onExtensionUnloaded = function() generation=generation+1 end
+M.onExtensionUnloaded = function()
+  generation=generation+1
+  require('overhaul/lib/testing/beamTest').releaseDetached(rawget(_G, 'beamTest'))
+end
 return M

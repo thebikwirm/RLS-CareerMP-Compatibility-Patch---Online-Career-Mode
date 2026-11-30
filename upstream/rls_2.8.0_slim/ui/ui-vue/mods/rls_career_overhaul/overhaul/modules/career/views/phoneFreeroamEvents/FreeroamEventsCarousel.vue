@@ -1,3 +1,7 @@
+<!-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul ; additional permission: licenses/RLS-BeamNG-Permission.txt
+     Copyright (C) RLS Modding
+     SPDX-License-Identifier: AGPL-3.0-only -->
+
 <template>
   <div class="map-carousel-wrap">
     <div
@@ -19,7 +23,7 @@
           :style="{ flex: '0 0 ' + slideWidth + 'px', width: slideWidth + 'px' }"
         >
           <div class="map-slide-img">
-            <img v-if="!failedImages.has(ev.raceName)" :src="ev.thumbnail" alt="" draggable="false" @error="$emit('image-error', ev.raceName)" />
+            <img v-if="ev.thumbnail && !failedImages.has(ev.raceName)" :src="ev.thumbnail" alt="" draggable="false" @error="$emit('image-error', ev.raceName)" />
             <div v-else class="card-img-ph small">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="rgba(31,35,40,0.35)" stroke-width="1.5"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
             </div>

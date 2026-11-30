@@ -1,3 +1,10 @@
+-- This Source Code Form is subject to the terms of the bCDDL, v. 1.1.
+-- If a copy of the bCDDL was not distributed with this
+-- file, You can obtain one at http://beamng.com/bCDDL-1.1.txt
+
+-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul
+-- RLS modifications: Copyright (C) RLS Modding
+
 -- Owned-vehicle spawning, spawn-readiness tracking, entering vehicles and the walking fallback.
 -- Each attempt keeps its engine-spawn and post-spawn failure boundaries separate; the tracker only observes them.
 -- damageRestore.lua owns placement holds and restoration replies; callers finish movement through completeVehiclePlacement.
@@ -252,16 +259,20 @@ function spawnPart.new(inputs)
     return vehicleData
   end
 
+  -- Replacing the player's vehicle while on foot would build the car inside the walking character, and the game
+  -- then takes the car's paint as the character's. On foot the car is spawned at the walker and entered instead.
   local function createSpawnedVehicle(inventoryId, replaceOption, vehicleModel, vehicleData)
     core_vehicle_manager.queueAdditionalVehicleData({spawnWithEngineRunning = false})
-    if replaceOption == 1 then
+    if replaceOption == 1 and not gameplay_walk.isWalking() then
       return core_vehicles.replaceVehicle(vehicleModel, vehicleData)
     elseif replaceOption == 2 then
       local oldVehId = inputs.inventoryIdToVehId[inventoryId]
       local oldVehObj = oldVehId and getObjectByID(oldVehId) or nil
       if oldVehObj then return core_vehicles.replaceVehicle(vehicleModel, vehicleData, oldVehObj) end
     end
-    vehicleData.autoEnterVehicle = false
+    vehicleData.autoEnterVehicle = replaceOption == 1
+    -- Like the replacement it stands in for, a car with no clear spot nearby stays where it is instead of being deleted.
+    if replaceOption == 1 then vehicleData.removeWhenNoPositionFound = false end
     return core_vehicles.spawnNewVehicle(vehicleModel, vehicleData)
   end
 
@@ -594,6 +605,7 @@ function spawnPart.new(inputs)
     spawnVehicle = spawnVehicle,
     spawnReadiness = readiness,
     completeVehiclePlacement = damageRestore.complete,
+    onUpdate = damageRestore.onUpdate,
     deferVehiclePlacement = damageRestore.defer,
     isDamageRestorePending = damageRestore.isPending,
     teleportWalkFallback = teleportWalkFallback,

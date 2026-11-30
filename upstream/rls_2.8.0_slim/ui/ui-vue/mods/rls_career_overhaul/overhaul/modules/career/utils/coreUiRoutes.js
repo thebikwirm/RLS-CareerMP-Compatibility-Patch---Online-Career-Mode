@@ -1,3 +1,7 @@
+// RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul ; additional permission: licenses/RLS-BeamNG-Permission.txt
+// Copyright (C) RLS Modding
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Builds the core route tree and overlay list from the generated snapshot of gameplay/overhaul/ui/coreUi.json.
 // Components are lazy runtime components, one per VFS path, so a component that two routes share compiles once.
 import snapshot from "./builtinCoreUi"
@@ -19,7 +23,7 @@ function toRoute({ owner, component, props, children, ...route }, phone = false)
     // A host must resolve before commit: changing its vnode type later would
     // remount every child and start another phone opening session.
     route.component = route.hostsChildren ? runtimeHostComponent(component)
-      : (phone ? runtimeRouteComponent : runtimeComponent)(component)
+      : runtimeRouteComponent(component, { phone })
   }
   if (props !== undefined) route.props = resolveProps(props)
   if (children !== undefined) route.children = children.map(child => toRoute(child, phone))

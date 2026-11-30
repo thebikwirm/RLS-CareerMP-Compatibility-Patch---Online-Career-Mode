@@ -1,3 +1,7 @@
+<!-- RLS Career Overhaul Â· https://github.com/RLS-Modding/rls_career_overhaul ; additional permission: licenses/RLS-BeamNG-Permission.txt
+     Copyright (C) RLS Modding
+     SPDX-License-Identifier: AGPL-3.0-only -->
+
 <template>
   <div class="transfer-modal-overlay" @pointerdown.self="closeModal">
     <div class="transfer-modal">
@@ -50,9 +54,8 @@
           </p>
         </div>
 
-        <div v-if="isBusinessAccount && fromAccount" class="warning-box">
-          âš
-          <p>Transfers from business accounts take 5 minutes to complete</p>
+        <div v-if="isBusinessAccount && businessTransferMinutes !== null" class="warning-box">
+          <p>Business transfers arrive in about {{ businessTransferMinutes }} minutes.</p>
         </div>
 
         <div v-if="error" class="error-box">
@@ -116,6 +119,7 @@ import { ref, computed, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { lua } from '@/bridge'
 
 const emit = defineEmits(['return'])
+const props = defineProps({ sourceAccountId: { type: String, default: '' } })
 
 const accounts = ref([])
 const fromAccountId = ref('')
@@ -123,6 +127,7 @@ const toAccountId = ref('')
 const amount = ref('')
 const processing = ref(false)
 const error = ref('')
+const businessTransferMinutes = ref(null)
 const fromAccount = computed(() => {
   return accounts.value.find(a => a.id === fromAccountId.value)
 })
@@ -193,8 +198,9 @@ onMounted(async () => {
   try {
     const data = await lua.overhaul_career_economy_bank.getAccounts()
     accounts.value = Array.isArray(data) ? data : []
-    fromAccountId.value = accounts.value[0]?.id || ''
-    toAccountId.value = accounts.value[1]?.id || ''
+    fromAccountId.value = accounts.value.find(account => account.id === props.sourceAccountId)?.id || accounts.value[0]?.id || ''
+    toAccountId.value = accounts.value.find(account => account.id !== fromAccountId.value)?.id || ''
+    businessTransferMinutes.value = Math.ceil(await lua.overhaul_career_economy_bank.getBusinessTransferDuration() / 60)
   } catch (e) {
     reportUiFailure(e, "Failed to load accounts:")
   }

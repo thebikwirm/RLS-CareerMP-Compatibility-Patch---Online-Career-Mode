@@ -1,3 +1,7 @@
+<!-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul ; additional permission: licenses/RLS-BeamNG-Permission.txt
+     Copyright (C) RLS Modding
+     SPDX-License-Identifier: AGPL-3.0-only -->
+
 <!--
   ChallengeCreateModal: the create and edit form for a challenge, shown over the profile screen.
 
@@ -36,15 +40,13 @@
     @click.stop
     @mousedown.stop
     @keydown.stop>
-    <div class="ccm-content" @click.stop @mousedown.stop @keydown.stop>
+    <div class="rls-house ccm-content" @click.stop @mousedown.stop @keydown.stop>
       <div class="ccm-header">
-        <div class="ccm-header-left">
-          <div class="ccm-icon" />
-          <div class="ccm-title">{{ editChallengeData ? 'Edit Challenge' : 'Create Challenge' }}</div>
-        </div>
+        <h2 class="ccm-title">{{ editChallengeData ? 'Edit Challenge' : 'Create Challenge' }}</h2>
       </div>
 
-      <div class="ccm-body" v-bng-ui-nav-scroll>
+      <!-- The body is the one scroll box: tabs and their panels flow inside it, so no field hides in a nested scroller. -->
+      <div class="ccm-body scroll" v-bng-ui-nav-scroll>
         <ChallengeBasicFields
           v-model:name="formName"
           v-model:fieldId="formId"
@@ -81,18 +83,20 @@
             />
           </div>
           <div class="ccm-seed-row">
-            <button class="ccm-seed-btn ccm-seed-generate" type="button" @click.stop="onGenerateSeed()" @mousedown.stop>Generate Random Seed</button>
-            <button class="ccm-seed-btn ccm-seed-action ccm-seed-copy" type="button" @click.stop="onCopySeed()" @mousedown.stop :disabled="!seedInput">{{ copyStatus || 'Copy Seed' }}</button>
+            <HouseButton class="ccm-seed-btn" @click.stop="onGenerateSeed()" @mousedown.stop>Generate Random Seed</HouseButton>
+            <HouseButton class="ccm-seed-btn" :disabled="!seedInput" @click.stop="onCopySeed()" @mousedown.stop>{{ copyStatus || 'Copy Seed' }}</HouseButton>
           </div>
           <div v-if="seedError" class="ccm-seed-error">{{ seedError }}</div>
         </div>
 
         <div class="ccm-tabs">
-          <div class="ccm-tab-nav">
+          <div class="ccm-tab-nav seg bar">
             <button
               v-for="tab in tabs"
               :key="tab.id"
-              :class="['ccm-tab-btn', { 'ccm-tab-active': activeTab === tab.id }]"
+              type="button"
+              :aria-pressed="activeTab === tab.id"
+              :class="{ active: activeTab === tab.id }"
               @click.stop="activeTab = tab.id"
             >
               {{ tab.label }}
@@ -199,7 +203,7 @@
                     <div v-for="garage in selectedGarageRows" :key="garage.id" class="ccm-garage-selected-item">
                       <span>{{ garage.name }}</span>
                       <button
-                        class="ccm-garage-emove"
+                        class="ccm-garage-remove"
                         type="button"
                         @click.stop="removeGarage(garage.id)"
                         @mousedown.stop
@@ -235,7 +239,7 @@
 
             <div v-if="activeTab === 'economy'" class="ccm-tab-panel">
               <div class="ccm-econ-section">
-                <div class="ccm-section-title">Economy Multipliers (optional)</div>
+                <p class="ccm-hint">Optional. 1.0 keeps normal pay.</p>
                 <div class="ccm-field">
                   <input v-bng-text-input v-model="econQuery" class="ccm-input" placeholder="Search multipliers..." />
                 </div>
@@ -259,10 +263,11 @@
             </div>
           </div>
         </div>
-      <div class="ccm-footer">
-        <button class="ccm-primary" :disabled="!canSave" @click.stop="onSave()" @mousedown.stop>Save</button>
-        <button bng-scoped-nav-autofocus class="ccm-outline" @click.stop="onRequestClose()" @mousedown.stop>Cancel</button>
       </div>
+
+      <div class="ccm-footer">
+        <HouseButton variant="quiet" bng-scoped-nav-autofocus @click.stop="onRequestClose()" @mousedown.stop>Cancel</HouseButton>
+        <HouseButton variant="primary" :disabled="!canSave" @click.stop="onSave()" @mousedown.stop>Save</HouseButton>
       </div>
     </div>
   </div>
@@ -290,6 +295,7 @@ import { vBngScopedNav, vBngTextInput, vBngUiNavScroll } from '@/common/directiv
 import { returnFocusToOpener } from '../../composables/useScreenEntryFocus'
 import { useDropdown } from '../../composables/useDropdown'
 import { safeLua } from '../../utils/safeLua.js'
+import HouseButton from '../../components/house/HouseButton.vue'
 import ChallengeBasicFields from './challengeCreate/ChallengeBasicFields.vue'
 import ChallengeStartingTab from './challengeCreate/ChallengeStartingTab.vue'
 import ChallengeMultiselectModal from './challengeCreate/ChallengeMultiselectModal.vue'
@@ -431,7 +437,7 @@ function useStartingGarages({ activeEditorData, garageQuery, formStartingGarages
   return { filteredGarages, selectedGarageRows, getGarageName }
 }
 
-// The economy tab's list: activity types filtered by the search box, and one { id, name } row per type.
+// The economy tab's list: activity types filtered by the search box, and one { id, name } row per type, by name.
 // Each row's input writes formEconomyAdjuster[id] directly.
 function useEconomyMultipliers({ activeEditorData, econQuery }) {
   const filteredActivityTypes = computed(() => {
@@ -442,7 +448,9 @@ function useEconomyMultipliers({ activeEditorData, econQuery }) {
     return types.filter(t => ((t.name || t.id || '').toLowerCase().includes(q)))
   })
 
-  const economyRows = computed(() => filteredActivityTypes.value.map(t => ({ id: t.id, name: t.name })))
+  const economyRows = computed(() => filteredActivityTypes.value
+    .map(t => ({ id: t.id, name: t.name || t.id }))
+    .sort((a, b) => String(a.name).localeCompare(String(b.name), undefined, { sensitivity: 'base' })))
 
   return { filteredActivityTypes, economyRows }
 }
@@ -750,88 +758,237 @@ watch(() => props.editChallengeId, (newId, oldId) => {
 
 <style scoped lang="scss">
 @use "@/styles/modules/mixins" as *;
+@use "@/styles/rls_career_overhaul/modules/career/styles/rlsHouse.scss" as *;
 
-// Rules of the sections that used to be separate components come first, so the shared form rules below still win ties.
-/* Seed section */
-.ccm-seed-section {
-  background: rgba(59, 130, 246, 0.08);
-  border: 1px solid rgba(59, 130, 246, 0.25);
-  border-radius: 10px;
-  padding: 0.75em;
+// House look: one orange (Save, ticked boxes), neutral panels, the house focus ring and scrollbar.
+// The child parts (ChallengeBasicFields, ChallengeStartingTab) read the same --panel / --line / --accent values.
+
+.ccm-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 3000;
+}
+
+.ccm-content {
+  width: min(60em, 90vw);
+  max-width: calc(100vw - 2em);
+  height: 85vh;
+  background: #1a1a1c;
+  border-radius: var(--radius-control);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 18px 40px rgba(0, 0, 0, 0.55);
+  padding: 1em 1em 0.85em;
+  font-size: calc-ui-em();
   display: flex;
   flex-direction: column;
-  gap: 0.5em;
+  overflow: hidden;
+}
+
+.ccm-header {
+  padding-bottom: 0.75em;
+  border-bottom: 1px solid var(--line);
+  flex-shrink: 0;
+}
+
+.ccm-title {
+  margin: 0;
+  font-size: 1.3em;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.ccm-body {
+  margin-top: 0.75em;
+  // Keep edge controls' outer focus rings inside the scroll box.
+  padding: 0.6em;
+  margin-inline: -0.6em;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75em;
+  flex: 1;
+  min-height: 0;
+}
+
+.ccm-footer {
+  display: flex;
+  gap: var(--space-2);
+  padding-top: 0.75em;
+  border-top: 1px solid var(--line);
+  margin-top: 0.5em;
+  justify-content: flex-end;
+  flex-shrink: 0;
+  > :deep(.house-button) {
+    min-width: 6.5em;
+  }
+}
+
+/* Shared form parts (also used by the child sections) */
+:deep(.ccm-grid2) {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.75em;
+}
+
+:deep(.ccm-field) {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35em;
+}
+
+:deep(.ccm-field .bng-select),
+:deep(.ccm-field .bng-select-content),
+:deep(.ccm-field .bng-select-content .label),
+:deep(.ccm-field .bng-select-content .label *),
+:deep(.ccm-field .bng-select-dropdown),
+:deep(.ccm-field .bng-select-option),
+:deep(.ccm-field .bng-select-option *),
+:deep(.ccm-field .bng-button),
+:deep(.ccm-field .bng-select .bng-button) {
+  font-size: inherit !important;
+}
+
+:deep(.ccm-field label) {
+  color: var(--faint);
+  font-size: 0.78em;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+:deep(.ccm-input),
+:deep(.ccm-textarea) {
+  width: 100%;
+  margin: 0;
+  padding: 0.72em 0.8em 0.5em;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: rgba(0, 0, 0, 0.3);
+  color: #fff;
+  font: inherit;
+  font-weight: 400;
+  line-height: 1.2;
+  @include house-focus;
+  // The global controller fallback forces an inset input ring with !important.
+  // Keep this dialog on the house ring, with space reserved by the scroll box.
+  &.focus-visible {
+    outline: none !important;
+    box-shadow: var(--focus) !important;
+  }
+  &::placeholder {
+    color: var(--faint);
+  }
+  &:focus {
+    outline: none;
+    border-color: rgba(255, 255, 255, 0.35);
+  }
+  &:disabled {
+    opacity: 0.45;
+  }
+}
+
+// house number fields: no browser spin arrows (they appear on hover and cover the value)
+:deep(.ccm-input[type="number"]) {
+  appearance: textfield;
+  &::-webkit-inner-spin-button,
+  &::-webkit-outer-spin-button {
+    appearance: none;
+    margin: 0;
+  }
+}
+
+:deep(.ccm-section-title) {
+  margin: 0 0 0.25em;
+  color: var(--faint);
+  font-size: 0.78em;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+:deep(.ccm-hint) {
+  margin: 0;
+  color: var(--faint);
+  font-size: 0.8em;
+  font-weight: 600;
+}
+
+:deep(.ccm-tab-panel) {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75em;
+}
+
+/* Seed section */
+.ccm-seed-section,
+.ccm-variables-section {
+  padding: var(--inset);
+  border-radius: var(--radius-panel);
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  gap: 0.6em;
 }
 
 .ccm-seed-row {
   display: flex;
-  gap: 0.5em;
-  align-items: center;
-  flex-wrap: wrap;
-}
-.ccm-seed-btn {
-  white-space: nowrap;
-  flex: 1 1 0;
-  min-width: 0;
-  border-radius: 10px;
-  padding: 0.6em 1em;
-  border: 1px solid transparent;
-  cursor: pointer;
-  transition: all 0.2s ease;
-  font-size: inherit;
-  font-weight: 500;
-}
-.ccm-seed-generate {
-  background: rgba(30, 41, 59, 0.6);
-  border-color: rgba(100, 116, 139, 0.35);
-  color: #e2e8f0;
-}
-.ccm-seed-generate:hover {
-  background: rgba(30, 41, 59, 0.8);
-  border-color: rgba(100, 116, 139, 0.5);
-  transform: translateY(-1px);
-}
-.ccm-seed-action {
-  font-weight: 600;
-}
-.ccm-seed-copy {
-  background: linear-gradient(90deg, #2563eb, #1d4ed8);
-  color: #fff;
-  border: 0;
-}
-.ccm-seed-action:hover {
-  transform: translateY(-1px);
-  opacity: 0.9;
-}
-.ccm-seed-action:active {
-  transform: translateY(0);
-}
-.ccm-seed-copy:disabled {
-  background: rgba(148, 163, 184, 0.5);
-  color: rgba(15, 23, 42, 0.65);
-  cursor: not-allowed;
-  opacity: 0.6;
+  gap: var(--space-2);
 }
 
-.ccm-seed-input {
-  font-family: 'Courier New', monospace;
-  font-size: 0.9em;
-  width: 100%;
+.ccm-seed-row > .ccm-seed-btn {
+  flex: 1 1 0;
+  min-width: 0;
 }
 
 .ccm-seed-error {
-  color: #f87171;
+  color: var(--bad);
   font-size: 0.85em;
-  padding-left: 0.25em;
+  font-weight: 600;
+}
+
+/* Tabs: the house joined bar */
+.ccm-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75em;
+}
+
+.ccm-tab-nav {
+  align-self: flex-start;
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+
+.ccm-tab-nav button {
+  flex: 0 0 auto;
+  padding-left: 0.85em;
+  padding-right: 0.85em;
+}
+
+/* Checkboxes: the house .check box (dark square, orange with a white tick when on) */
+.ccm-checkbox,
+.ccm-garage-checkbox {
+  appearance: none;
+  flex: 0 0 auto;
+  width: 1.15em;
+  height: 1.15em;
+  margin: 0;
+  font: inherit;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 0.3em;
+  background: rgba(0, 0, 0, 0.3) center / 0.75em no-repeat;
+  cursor: pointer;
+  @include house-focus;
+  &:checked {
+    border-color: var(--accent);
+    background-color: var(--accent);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ffffff' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.2 4.2L19 7.5'/%3E%3C/svg%3E");
+  }
 }
 
 /* Win-condition variable fields */
-.ccm-checkbox {
-  width: 1.25em;
-  height: 1.25em;
-  cursor: pointer;
-  accent-color: #2563eb;
-}
 
 .ccm-field:has(.ccm-checkbox) {
   flex-direction: row;
@@ -853,224 +1010,175 @@ watch(() => props.editChallengeId, (newId, oldId) => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  background: rgba(30, 41, 59, 0.6);
-  border: 1px solid rgba(100, 116, 139, 0.35);
-  color: #e2e8f0;
-  border-radius: 10px;
-  padding: 0.6em 0.75em;
+  gap: 0.6em;
+  padding: 0.72em 0.8em 0.5em;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: rgba(0, 0, 0, 0.3);
+  color: #fff;
+  font: inherit;
+  font-weight: 600;
+  line-height: 1;
   cursor: pointer;
-  transition: all 0.2s ease;
-  font-size: inherit;
-  font-weight: 500;
+  @include house-focus;
 }
 
 .ccm-multiselect-button:hover {
-  background: rgba(30, 41, 59, 0.8);
-  border-color: rgba(100, 116, 139, 0.5);
+  background: var(--panel-2);
 }
 
 .ccm-multiselect-count {
-  color: #60a5fa;
-  font-weight: 500;
+  color: var(--accent-soft);
 }
 
 .ccm-multiselect-arrow {
-  opacity: 0.8;
-  font-size: 0.9em;
+  color: var(--faint);
 }
 
 /* Garages tab */
 .ccm-garage-default {
-  margin-bottom: 0.75em;
-  padding: 0.375em 0.5em;
-  background: rgba(34, 197, 94, 0.08);
-  border: 1px solid rgba(34, 197, 94, 0.25);
-  border-radius: 6px;
+  padding: 0.5em var(--inset);
+  border-radius: var(--radius-panel);
+  background: var(--panel);
   display: flex;
   align-items: center;
-  gap: 0.5em;
+  gap: 0.75em;
 }
 
 .ccm-garage-default-btn {
-  background: rgba(34, 197, 94, 0.15);
-  border: 1px solid rgba(34, 197, 94, 0.4);
-  color: #22c55e;
-  padding: 0.25em 0.5em;
-  border-radius: 4px;
+  appearance: none;
+  margin: 0;
+  padding: 0.55em 0.85em 0.42em;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--panel-2);
+  color: var(--muted);
+  font: inherit;
+  font-weight: 700;
+  line-height: 1;
   cursor: pointer;
-  font-weight: 500;
-  font-size: 0.8em;
-  transition: all 0.2s ease;
   white-space: nowrap;
+  @include house-focus;
 }
 
 .ccm-garage-default-btn:hover {
-  background: rgba(34, 197, 94, 0.25);
-  border-color: rgba(34, 197, 94, 0.6);
+  background: var(--panel-hover);
+  color: #fff;
 }
 
 .ccm-garage-default-btn.ccm-garage-default-active {
-  background: rgba(34, 197, 94, 0.3);
-  border-color: rgba(34, 197, 94, 0.7);
-  box-shadow: 0 0 0 2px rgba(34, 197, 94, 0.2);
-}
-
-.ccm-garage-selection {
-  margin-bottom: 1em;
+  color: var(--accent-soft);
 }
 
 .ccm-garage-selected {
-  background: rgba(59, 130, 246, 0.1);
-  border: 1px solid rgba(59, 130, 246, 0.3);
-  border-radius: 10px;
-  padding: 1em;
+  padding: var(--inset);
+  border-radius: var(--radius-panel);
+  background: var(--panel);
+  display: grid;
+  gap: 0.6em;
 }
 
 .ccm-garage-selected-title {
-  font-weight: 600;
-  margin-bottom: 0.75em;
-  color: #60a5fa;
-  font-size: 0.95em;
+  color: var(--faint);
+  font-size: 0.78em;
+  font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.06em;
 }
 
 .ccm-garage-selected-list {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5em;
+  gap: 0.4em;
 }
 
 .ccm-garage-selected-item {
-  background: rgba(59, 130, 246, 0.15);
-  border: 1px solid rgba(59, 130, 246, 0.3);
-  border-radius: 6px;
-  padding: 0.25em 0.5em;
   display: flex;
   align-items: center;
-  gap: 0.5em;
+  gap: 0.45em;
+  padding: 0.35em 0.4em 0.3em 0.65em;
+  border-radius: var(--radius-pill);
+  background: var(--panel-2);
   font-size: 0.85em;
+  font-weight: 600;
 }
 
 .ccm-garage-remove {
-  background: transparent;
-  border: 0;
-  color: #ef4444;
-  cursor: pointer;
-  font-size: 1em;
+  appearance: none;
+  display: grid;
+  place-items: center;
+  width: 1.4em;
+  height: 1.4em;
+  margin: 0;
   padding: 0;
-  width: 1em;
-  height: 1em;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 2px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  line-height: 1;
+  cursor: pointer;
+  @include house-focus;
 }
 
 .ccm-garage-remove:hover {
-  background: rgba(239, 68, 68, 0.2);
+  background: var(--panel-hover);
+  color: #fff;
 }
 
 .ccm-garages {
   display: grid;
-  grid-template-columns: 1fr;
-  gap: 0.5em;
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  padding-right: 0.5em;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(100, 116, 139, 0.5) transparent;
-  background: rgba(30, 41, 59, 0.3);
-  border: 1px solid rgba(100, 116, 139, 0.2);
-  border-radius: 10px;
-  padding: 0.75em;
-}
-
-.ccm-garages::-webkit-scrollbar {
-  width: 6px;
-}
-
-.ccm-garages::-webkit-scrollbar-track {
-  background: rgba(30, 41, 59, 0.5);
-  border-radius: 3px;
-}
-
-.ccm-garages::-webkit-scrollbar-thumb {
-  background: rgba(100, 116, 139, 0.5);
-  border-radius: 3px;
-}
-
-.ccm-garages::-webkit-scrollbar-thumb:hover {
-  background: rgba(100, 116, 139, 0.7);
-}
-
-.ccm-garage-row {
-  display: flex;
-  align-items: center;
+  gap: 0.15em;
+  padding: 0.35em;
+  border-radius: var(--radius-panel);
+  background: var(--panel);
 }
 
 .ccm-garage-label {
   display: flex;
   align-items: center;
   gap: 0.75em;
-  cursor: pointer;
-  padding: 0.5em;
-  border-radius: 6px;
-  transition: background 0.2s ease;
   width: 100%;
+  padding: 0.55em 0.6em;
+  border-radius: var(--radius-thumb);
+  cursor: pointer;
 }
 
 .ccm-garage-label:hover {
-  background: rgba(100, 116, 139, 0.1);
-}
-
-.ccm-garage-checkbox {
-  width: 1.125em;
-  height: 1.125em;
-  cursor: pointer;
-  accent-color: #3b82f6;
+  background: rgba(255, 255, 255, 0.04);
 }
 
 .ccm-garage-info {
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 0.25em;
+  gap: 0.2em;
+  min-width: 0;
 }
 
 .ccm-garage-name {
-  font-weight: 500;
-  color: #e2e8f0;
+  font-weight: 600;
 }
 
 .ccm-garage-details {
   display: flex;
   gap: 0.75em;
-  font-size: 0.8em;
-  color: #94a3b8;
+  font-size: 0.85em;
+  font-weight: 600;
+  color: var(--muted);
 }
 
 .ccm-garage-price {
-  color: #22c55e;
-  font-weight: 500;
-}
-
-.ccm-garage-capacity {
-  color: #8b5cf6;
-}
-
-.ccm-garage-category {
-  color: #f59e0b;
+  color: var(--money);
 }
 
 .ccm-garage-starter {
-  background: rgba(34, 197, 94, 0.2);
-  color: #22c55e;
-  padding: 0.1em 0.4em;
-  border-radius: 4px;
-  font-size: 0.75em;
-  font-weight: 500;
+  padding: 0.3em 0.45em 0.15em;
+  border-radius: var(--radius-pill);
+  background: rgba(74, 222, 128, 0.18);
+  color: var(--ok-ink);
+  font-size: 0.85em;
+  font-weight: 700;
 }
 
 /* Game currency glyph before amounts; inherits colour/size. */
@@ -1083,303 +1191,35 @@ watch(() => props.editChallengeId, (newId, oldId) => {
 .ccm-econ-section {
   display: flex;
   flex-direction: column;
-  gap: 0.5em;
+  gap: 0.6em;
 }
 
 .ccm-econ {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 0.5em 0.75em;
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  padding-right: 0.5em;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(100, 116, 139, 0.5) transparent;
-  background: rgba(30, 41, 59, 0.3);
-  border: 1px solid rgba(100, 116, 139, 0.2);
-  border-radius: 10px;
-  padding: 0.75em;
-}
-
-.ccm-econ::-webkit-scrollbar {
-  width: 6px;
-}
-
-.ccm-econ::-webkit-scrollbar-track {
-  background: rgba(30, 41, 59, 0.5);
-  border-radius: 3px;
-}
-
-.ccm-econ::-webkit-scrollbar-thumb {
-  background: rgba(100, 116, 139, 0.5);
-  border-radius: 3px;
-}
-
-.ccm-econ::-webkit-scrollbar-thumb:hover {
-  background: rgba(100, 116, 139, 0.7);
+  gap: 0.5em 1.25em;
+  padding: var(--inset);
+  border-radius: var(--radius-panel);
+  background: var(--panel);
 }
 
 /* Economy multiplier row */
 .ccm-econ-row {
   display: grid;
-  grid-template-columns: 1fr 7.5em;
+  grid-template-columns: minmax(0, 1fr) 6.5em;
   gap: 0.75em;
   align-items: center;
 }
 
 .ccm-econ-row label {
-  color: #e2e8f0;
-  font-weight: 500;
-  font-size: 0.9em;
-}
-
-.ccm-overlay {
-  position: fixed;
-  inset: 0;
-  background: radial-gradient(ellipse at center, rgba(2, 8, 23, 0.6), rgba(2, 8, 23, 0.75));
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 3000;
-}
-
-.ccm-content {
-  width: min(60em, 90vw);
-  max-width: calc(100vw - 2em);
-  height: 85vh;
-  background: rgba(15, 23, 42, 0.98);
-  border: 1px solid rgba(71, 85, 105, 0.6);
-  border-radius: 14px;
-  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6);
-  color: #fff;
-  padding: 1em 1em 0.75em;
-  font-size: calc-ui-em();
-  display: flex;
-  flex-direction: column;
+  min-width: 0;
   overflow: hidden;
-}
-
-.ccm-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  padding-bottom: 0.75em;
-  border-bottom: 1px solid rgba(100, 116, 139, 0.2);
-  flex-shrink: 0;
-}
-
-.ccm-header-left {
-  display: flex;
-  gap: 0.875em;
-  align-items: center;
-  flex: 1;
-}
-
-.ccm-icon {
-  width: 2.5em;
-  height: 2.5em;
-  border-radius: 10px;
-  background: rgba(59, 130, 246, 0.2);
-  border: 1px solid rgba(59, 130, 246, 0.3);
-  flex-shrink: 0;
-  aspect-ratio: 1;
-}
-
-.ccm-title {
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-weight: 600;
-  font-size: 1.25em;
-  line-height: 1.3;
 }
 
-.ccm-body {
-  margin-top: 0.75em;
-  display: flex;
-  flex-direction: column;
-  gap: 0.75em;
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-}
-
-:deep(.ccm-grid2) {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 0.75em;
-}
-
-:deep(.ccm-field) {
-  display: flex;
-  flex-direction: column;
-  gap: 0.35em;
-}
-
-:deep(.ccm-field .bng-select) {
-  font-size: inherit !important;
-}
-
-:deep(.ccm-field .bng-select-content),
-:deep(.ccm-field .bng-select-content .label),
-:deep(.ccm-field .bng-select-content .label *) {
-  font-size: inherit !important;
-}
-
-:deep(.ccm-field .bng-select-dropdown),
-:deep(.ccm-field .bng-select-option),
-:deep(.ccm-field .bng-select-option *) {
-  font-size: inherit !important;
-}
-
-:deep(.ccm-field .bng-button),
-:deep(.ccm-field .bng-select .bng-button) {
-  font-size: inherit !important;
-}
-
-:deep(.ccm-field label) {
-  color: #94a3b8;
-  font-size: 0.85em;
-  font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-}
-
-:deep(.ccm-input),
-:deep(.ccm-textarea),
-select {
-  background: rgba(30, 41, 59, 0.6);
-  border: 1px solid rgba(100, 116, 139, 0.35);
-  color: #e2e8f0;
-  border-radius: 10px;
-  padding: 0.6em 0.75em;
-  font-size: inherit;
-  transition: all 0.2s ease;
-}
-
-:deep(.ccm-input:focus),
-:deep(.ccm-textarea:focus) {
-  outline: none;
-  border-color: rgba(59, 130, 246, 0.6);
-  background: rgba(30, 41, 59, 0.8);
-  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
-}
-
-:deep(.ccm-section-title) {
-  margin-top: 0;
-  margin-bottom: 0.5em;
-  font-weight: 600;
-  font-size: 0.9em;
-  color: #93c5fd;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-}
-
-:deep(.ccm-hint) {
-  color: #94a3b8;
-  font-size: 0.8em;
-  margin-top: 0.25em;
-  font-style: italic;
-}
-
-:deep(.ccm-section-title:has-text('required')) {
-  color: #fca5a5;
-}
-
-.ccm-tabs {
-  margin-top: 0.25em;
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-}
-
-.ccm-tab-content {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-}
-
-:deep(.ccm-tab-panel) {
-  display: flex;
-  flex-direction: column;
-  gap: 0.75em;
-}
-
-.ccm-no-settings {
-  text-align: center;
-  color: #94a3b8;
-  padding: 2em;
-  font-style: italic;
-}
-
-.ccm-footer {
-  display: flex;
-  gap: 0.75em;
-  padding-top: 0.75em;
-  border-top: 1px solid rgba(100, 116, 139, 0.2);
-  margin-top: 0.5em;
-  justify-content: flex-end;
-  flex-shrink: 0;
-}
-
-.ccm-primary {
-  background: linear-gradient(90deg, #2563eb, #1d4ed8);
-  border: 0;
-  color: #fff;
-  padding: 0.6em 1em;
-  border-radius: 8px;
-  cursor: pointer;
-  font-size: inherit;
-}
-
-.ccm-outline {
-  background: transparent;
-  border: 1px solid rgba(100, 116, 139, 0.5);
-  color: #cbd5e1;
-  padding: 0.6em 1em;
-  border-radius: 8px;
-  cursor: pointer;
-  font-size: inherit;
-}
-
-.ccm-tab-nav {
-  display: flex;
-  border-bottom: 1px solid rgba(100, 116, 139, 0.3);
-  margin-bottom: 0.75em;
-  gap: 0.5em;
-  flex-shrink: 0;
-}
-
-.ccm-tab-btn {
-  background: transparent;
-  border: 0;
-  color: #94a3b8;
-  padding: 0.6em 1em;
-  cursor: pointer;
-  border-bottom: 2px solid transparent;
-  transition: all 0.2s ease;
-  font-size: 0.9em;
-  font-weight: 500;
-  border-radius: 8px 8px 0 0;
-}
-
-.ccm-tab-btn:hover {
-  color: #cbd5e1;
-  background: rgba(100, 116, 139, 0.1);
-}
-
-.ccm-tab-btn.ccm-tab-active {
-  color: #60a5fa;
-  border-bottom-color: #60a5fa;
-  background: rgba(59, 130, 246, 0.08);
-}
-
-.ccm-variables-section {
-  background: rgba(59, 130, 246, 0.1);
-  border: 1px solid rgba(59, 130, 246, 0.3);
-  border-radius: 10px;
-  padding: 0.75em;
-  display: flex;
-  flex-direction: column;
-  gap: 0.75em;
+.ccm-econ-row .ccm-input {
+  font-variant-numeric: tabular-nums;
 }
 </style>

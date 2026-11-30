@@ -1,5 +1,6 @@
 -- Used-car auction owner: the vault's state and saved settings, entry and registration payments, the trigger and lifecycle hooks, and the parts they drive.
 -- Notable: the state table is created once and reset in place; sessions and lot parts get copy and reset helpers from here.
+-- Related: view.lua builds UI payloads; AuctionStripOverlay.vue resyncs on UI mount, even outside career.
 
 local constants = require('overhaul/career/market/auction/constants')
 local bidding = require('overhaul/career/market/auction/bidding')
@@ -12,6 +13,7 @@ local session = require('overhaul/career/market/auction/session')
 local site = require('overhaul/career/market/auction/site')
 local vehicleControl = require('overhaul/career/market/auction/vehicleControl')
 local view = require('overhaul/career/market/auction/view')
+local statePush = require('overhaul/lib/ui/statePush')
 
 local M = {}
 
@@ -76,6 +78,8 @@ end
 -- Cleanup operations must still see the visit's purchases and hint until asset shutdown finishes.
 local function finishAuctionReset(state)
   assignFinalVisitDefaults(state)
+  -- Reset owns the final HUD event; idle frames never need to publish it.
+  statePush.send('UsedAuctionState', {sessionActive = false})
 end
 
 local auctionState = newAuctionState()
@@ -205,6 +209,17 @@ end
 
 -- The parts, in dependency order: each sees only the parts created before it.
 local parts = {}
+local inactiveHudState = {sessionActive = false}
+local function publishAuctionState(force)
+  local send = force == false and statePush.refresh or statePush.send
+  local career = rawget(_G, 'overhaul_career_career')
+  if not career or not career.isActive() or not rawget(_G, 'overhaul_career_economy_playerAttributes') then
+    -- Clear a previously visible strip without touching unloaded career dependencies.
+    send('UsedAuctionState', inactiveHudState)
+    return
+  end
+  send('UsedAuctionState', parts.view.requestAuctionHudState())
+end
 parts.motion = motion.create()
 parts.vehicleControl = vehicleControl.create({
   auctionState = auctionState,
@@ -232,6 +247,7 @@ parts.payments = {
   payLotRegistration = payLotRegistration,
 }
 parts.bidding = bidding.create({
+  publishState = publishAuctionState,
   auctionState = auctionState,
   copyTable = copyTable,
   getAuctionTime = getAuctionTime,
@@ -609,6 +625,15 @@ local function tickExitingLot(lot, now)
 end
 
 local function onUpdate(dtReal, dtSim)
+  -- Idle sessions have no HUD to refresh and must not scan garage inventory.
+  if auctionState.phase ~= 'idle' then
+    -- Real time keeps the passive HUD correct even while the player pauses.
+    auctionState.hudElapsed = (auctionState.hudElapsed or 0) + (dtReal or 0)
+    if auctionState.hudElapsed >= constants.HUD_UPDATE_INTERVAL_S then
+      auctionState.hudElapsed = 0
+      publishAuctionState(false)
+    end
+  end
   local dt = dtSim
   advanceAuctionTime(dt)
   tryApplyPendingSavedPreAuctionVehicle()
@@ -667,6 +692,10 @@ local function onBeamNGTrigger(data)
   end
 
   if data.event ~= 'enter' then
+    if data.event == 'exit' and auctionState.uiOpen and parts.site.matchesTrigger(data.triggerName, 'counter') then
+      parts.flow.cancelCounterPrompt(false)
+      guihooks.trigger('UsedAuctionMinimize')
+    end
     return
   end
 
@@ -798,9 +827,13 @@ M.onOverhaulSaveCurrentProfile = onOverhaulSaveCurrentProfile
 M.onOverhaulSetupInventoryFinished = onOverhaulSetupInventoryFinished
 M.applyInventorySpawnOverrides = applyInventorySpawnOverrides
 M.onUiChangedState = function(toState)
+  auctionState.currentUiRoute = toState
   if toState ~= 'used-car-auction' and auctionState.uiOpen then
     auctionState.uiOpen = false
-    parts.flow.closeMenu()
+    -- Route departure yields ownership; it must not send a close to the new UI.
+    auctionState.counterPromptActive = false
+    if auctionState.phase == 'idle' then parts.flow.cancelTravelPrompt() end
+    publishAuctionState()
   end
 end
 
@@ -808,6 +841,13 @@ M.exitAuctionArea = parts.session.exitAuctionArea
 M.listVehicleForNextAnythingGoesAuction = listVehicleForNextAnythingGoesAuction
 M.cancelAuctionListing = cancelAuctionListing
 M.requestAuctionState = parts.view.requestAuctionState
+M.publishAuctionState = publishAuctionState
+M.restoreAuctionView = function()
+  if auctionState.phase == 'idle' then return false end
+  parts.presentation.openMenu()
+  publishAuctionState()
+  return true
+end
 -- The Vue view acknowledges a rendered live lot, not just a requested route.
 M.onBiddingUiReady = function(lotIndex)
   local lot = parts.bidding.getActiveAuctionLot()

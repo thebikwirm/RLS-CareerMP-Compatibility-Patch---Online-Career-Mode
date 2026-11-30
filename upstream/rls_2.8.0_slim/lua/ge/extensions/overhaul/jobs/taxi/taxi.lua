@@ -1,5 +1,9 @@
 -- Taxi fare offers, passenger preferences, ride ratings and completion rewards.
 -- Read state and reward rules, passenger registration, locations, fares, ride phases, update and hooks.
+local recordRide = require("overhaul/lib/progression/logbookFeed").register("overhaul.taxiRideCompleted", {
+  title = "Taxi ride completed", label = "Taxi", icon = "carCoins"
+}, "jobs/taxi/taxi.lua")
+
 local M = {}
 local shared = {}
 M.dependencies = {'gameplay_parking', 'overhaul_vehicles_passengerOccupants'}
@@ -1037,7 +1041,7 @@ local function calculateSpeedFactor()
   if not currentFare then
     return 0
   end
-  local elapsedTime = os.difftime(os.time(), currentFare.startTime)
+  local elapsedTime = currentFare.rideElapsed or 0
   local actualSpeed = (currentFare.paidDistance or currentFare.totalDistance or 0) / math.max(1, elapsedTime)
 
   return (actualSpeed - suggestedSpeed) / suggestedSpeed
@@ -1060,6 +1064,7 @@ shared.startRide = function(fare)
   end
 
   currentFare.startTime = os.time()
+  currentFare.rideElapsed = 0
   state = "pickup"
   M.rideData = {}
 end
@@ -1067,7 +1072,7 @@ end
 local function prepareRideCompletion()
   overhaul_vehicles_passengerOccupants.clear('taxi')
 
-  local elapsedTime = os.difftime(os.time(), currentFare.startTime)
+  local elapsedTime = currentFare.rideElapsed or 0
   local speedFactor = calculateSpeedFactor()
 
   local passengerType = getPassengerType(currentFare.passengerType)
@@ -1193,6 +1198,9 @@ local function settleRideCompletion(finalPayment, fareDescription, paymentLabel,
   -- Completion and dropoff historically survive refusal; do not retry an already completed fare.
   if paid ~= true then
     log("W", "taxi", "Fare payout refused: " .. tostring(problem))
+  else
+    recordRide({detail = currentFare.destination and currentFare.destination.name or "Taxi destination",
+      money = rewardData.money and rewardData.money.amount})
   end
   overhaul_career_garage_inventory.addTaxiDropoff(overhaul_career_garage_inventory.getInventoryIdFromVehicleId(be:getPlayerVehicleID(0)), currentFare.passengers)
   core_groundMarkers.resetAll()
@@ -1283,6 +1291,7 @@ local function updateRidePickup()
       overhaul_vehicles_passengerOccupants.setPassengers('taxi', vehicle:getID(), currentFare.passengers)
       core_groundMarkers.setPath(currentFare.destination.pos, {clearPathOnReachingTarget = true})
       currentFare.startTime = os.time()
+      currentFare.rideElapsed = 0
       -- Only the passenger leg is used for speed, tips and skill XP.
       currentFare.paidDistance = currentFare.paidDistance or calculateDrivingDistance(currentFare.pickup.pos, currentFare.destination.pos)
       currentFare.totalDistance = currentFare.paidDistance
@@ -1341,6 +1350,11 @@ local function updateFareOffers()
 end
 
 local function update(_, dtSimSeconds)
+  -- Count every simulation frame of the passenger leg, including sub-second fares.
+  -- A zero duration is valid; falling back to wall time would count paused time.
+  if currentFare and state == "dropoff" then
+    currentFare.rideElapsed = (currentFare.rideElapsed or 0) + dtSimSeconds
+  end
   taxiSkillCacheTick = taxiSkillCacheTick + 1
   timer = timer + dtSimSeconds
   if timer < updateTimer then

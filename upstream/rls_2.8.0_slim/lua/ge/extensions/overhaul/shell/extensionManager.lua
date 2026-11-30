@@ -39,11 +39,23 @@ local shuttingDown = false
 local ownerLoadingPermitted = false
 local versionUnsupported = false
 local testerHiddenThisSession = false
+local devKeyValidity
 -- Path-named extensions are kept out of Lua reload snapshots (see blockUnreloadableExtensionNames).
 local serializationBlocked = {}
 -- A cleanup callback cannot start a second teardown while its result is still pending.
 local preparingUnload = false
 local triggerOwners = {map = nil, byName = {}}
+
+local function invalidateDevKey()
+  devKeyValidity = nil
+end
+
+local function invalidateDevKeyFile(filename)
+  if type(filename) ~= "string" then return end
+  -- Notifications may name a user overlay or a mounted mod instead of the VFS root.
+  local basename = filename:gsub("\\", "/"):match("([^/]+)$")
+  if basename and basename:lower() == "devkey.txt" then invalidateDevKey() end
+end
 
 -- Roster and scope loading ------------------------------------------------------------------------
 
@@ -56,7 +68,7 @@ local function getRoster()
 end
 
 -- Stock unload hooks cannot veto removal; declared cleanup must finish before entering the loader.
-local function prepareOwnerUnload(name, accepted, prepared)
+local function prepareOwnerUnload(name, accepted, prepared, waiting)
   local declaration = accepted.byName[name]
   if not declaration or not declaration.beforeUnload then return true end
   if not extensions.isExtensionLoaded(name) then return true end
@@ -68,7 +80,9 @@ local function prepareOwnerUnload(name, accepted, prepared)
   end
   local ok, result = xpcall(method, debug.traceback)
   if not ok or result ~= true then
-    log("E", "extensionManager", "Unload refused by " .. name .. "." .. declaration.beforeUnload .. ": " .. tostring(result))
+    if not waiting or not ok then
+      log("E", "extensionManager", "Unload refused by " .. name .. "." .. declaration.beforeUnload .. ": " .. tostring(result))
+    end
     return false
   end
   if roster ~= accepted or optional(name) ~= owner or not extensions.isExtensionLoaded(name) then
@@ -105,7 +119,8 @@ local function unloadCandidates(names, accepted)
 end
 
 -- Readiness is checked afresh: an unchanged owner table may have acquired new resources since an earlier action.
-local function prepareForUnload(names)
+-- Integrations may wait for pending work; suppress refusals while retaining diagnostics for errors.
+local function prepareForUnload(names, waiting)
   if preparingUnload then
     log("E", "extensionManager", "Cannot reenter unload preparation")
     return false
@@ -116,7 +131,7 @@ local function prepareForUnload(names)
   preparingUnload = true
   local ok, ready = xpcall(function()
     for _, name in ipairs(ordered) do
-      if not prepareOwnerUnload(name, accepted, prepared) then return false end
+      if not prepareOwnerUnload(name, accepted, prepared, waiting) then return false end
     end
     for _, name in ipairs(ordered) do
       local owner = prepared[name]
@@ -144,6 +159,14 @@ local function safeLoad(extName)
   end
   return ok
 end
+
+local integrations = require('overhaul/shell/extensionManager/integrations').new({
+  exports = M, roster = getRoster, prepare = prepareForUnload,
+  extensions = extensions, jobs = core_jobsystem, unloadMode = setExtensionUnloadMode,
+  lookup = function(name) return rawget(_G, name) end,
+  canLoad = function() return ownerLoadingPermitted and not shuttingDown and not preparingUnload end,
+  load = function(name) ownUnloadMode(name, 'manual'); safeLoad(name) end,
+})
 
 -- Scope load modes: "each" loads one at a time, "grouped" sets every mode first, "modes" only sets them.
 local function loadScope(id, names)
@@ -193,10 +216,10 @@ local function loadWorldScope(names, worldReady)
   startedScopes.world = true
   for _, name in ipairs(names or manifest.shellScope("world", getRoster())) do
     local wasLoaded = extensions.isExtensionLoaded(name)
-    extensions.load(name)
+    local loaded = safeLoad(name)
     ownUnloadMode(name, "manual")
     -- A newly loaded owner is absent from the world-ready hook list already being dispatched.
-    if worldReady and not wasLoaded then
+    if loaded and worldReady and not wasLoaded then
       local declaration, owner = getRoster().byName[name], optional(name)
       local ready = declaration and declaration.reloadOnReady and owner and owner[declaration.reloadOnReady]
       if ready then ready() end
@@ -209,7 +232,7 @@ local function ensureFreeroamEventsLoaded(names)
   for _, name in ipairs(names or manifest.shellScope("freeroamEvents", getRoster())) do
     if not extensions.isExtensionLoaded(name) then
       ownedExtensions[name] = true
-      extensions.load(name)
+      safeLoad(name)
     else
       local owner = roster.byName[name]
       local extension = optional(name)
@@ -226,7 +249,7 @@ local function ensureCareerWorldLoaded(names)
   startedScopes.careerWorld = true
   for _, name in ipairs(names or manifest.shellScope("careerWorld", getRoster())) do
     ownUnloadMode(name, "manual")
-    if not extensions.isExtensionLoaded(name) then extensions.load(name) end
+    if not extensions.isExtensionLoaded(name) then safeLoad(name) end
   end
 end
 
@@ -428,9 +451,13 @@ local function hideTesterFromPublicInput()
   end
 end
 
+local function validateDevKeyNow()
+  return M.isDevKeyValid(true)
+end
+
 local function loadTesterMenuIfKeyed()
   local names = manifest.shellScope("testerMenu", getRoster())
-  if not devScope.isKeyValid(M.isDevKeyValid) then
+  if not devScope.isKeyValid(validateDevKeyNow) then
     if not prepareForUnload(names) then return false end
     startedScopes.testerMenu = true
     for _, name in ipairs(names) do ownUnloadMode(name, "manual") end
@@ -463,7 +490,7 @@ local function updateEditorBlocking()
   local blockedActions = { "editorToggle", "editorSafeModeToggle", "vehicleEditorToggle" }
   core_input_actionFilter.setGroup("RLS_DEACTIVATION", blockedActions)
   local cheatsEnabled = overhaul_career_economy_cheats and overhaul_career_economy_cheats.isCheatsMode()
-  if not devScope.isKeyValid(M.isDevKeyValid) and overhaul_career_career.isActive() and not cheatsEnabled then
+  if not devScope.isKeyValid(validateDevKeyNow) and overhaul_career_career.isActive() and not cheatsEnabled then
     core_input_actionFilter.addAction(0, "RLS_DEACTIVATION", true)
   else
     core_input_actionFilter.addAction(0, "RLS_DEACTIVATION", false)
@@ -656,6 +683,7 @@ local function checkVersionLater()
 end
 
 local function startup()
+  invalidateDevKey()
   ownerLoadingPermitted = false
   shuttingDown = false
   getRoster()
@@ -685,6 +713,7 @@ local function startup()
   loadScope("late")
   checkVersionLater()
   ownerLoadingPermitted = not shuttingDown
+  integrations.refresh()
   if editor and editor.initialized then loadEditorScope() end
 end
 
@@ -750,6 +779,7 @@ local function refreshRoster()
   local nextRoster = manifest.discoverShell()
   if not unloadRemovedOwners(previous, nextRoster) then return false end
   roster = nextRoster
+  integrations.refresh()
   triggerOwners = {map = nil, byName = {}}
   for name in pairs(manifest.shellOwnedSeed(roster)) do ownedExtensions[name] = true end
   for _, scope in ipairs(roster.scopes) do
@@ -759,6 +789,7 @@ local function refreshRoster()
 end
 
 local function onModActivated(modData)
+  invalidateDevKey()
   require("overhaul/lib/platform/manifests").invalidate()
   capabilities.reset()
   resetDeliveryTemplates()
@@ -771,6 +802,7 @@ local function onModActivated(modData)
 end
 
 local function onModDeactivated(modData)
+  invalidateDevKey()
   require("overhaul/lib/platform/manifests").invalidate()
   capabilities.reset()
   resetDeliveryTemplates()
@@ -799,8 +831,15 @@ M.canLoadOwners = function()
 end
 M.ensureInputActionsRegistered = ensureInputActionsRegistered
 
-M.isDevKeyValid = function()
-  return devKey == FS:hashFile("devkey.txt")
+M.isDevKeyValid = function(validateNow)
+  -- Hash only after an identity boundary; cache refusals as well as grants.
+  -- Developer operations can request fresh authorization before file notifications arrive.
+  if validateNow or devKeyValidity == nil then
+    -- A failed forced read must not leave an earlier grant available.
+    devKeyValidity = nil
+    devKeyValidity = devKey == FS:hashFile("devkey.txt")
+  end
+  return devKeyValidity
 end
 
 M.getModData = modIdentity.getModData
@@ -846,6 +885,8 @@ end
 -- Timed editor initialization calls only stock editor-folder owners directly.
 M.onEditorActivated = M.onEditorInitialized
 M.onExtensionUnloaded = function()
+  invalidateDevKey()
+  integrations.stop()
   ownerLoadingPermitted = false
   capabilities.reset()
 end
@@ -868,6 +909,7 @@ M.onCareerActivated = function()
   blockUnreloadableExtensionNames()
   loadTesterMenuIfKeyed()
 end
+M.onOverhaulModulesActivated = M.onCareerActivated
 
 M.onOverhaulActive = function(active)
   if shuttingDown then return end
@@ -891,13 +933,22 @@ M.onVehicleSpawned = onVehicleSpawned
 M.onBeamNGTrigger = demandTriggerOwner
 M.onModActivated = onModActivated
 M.onModDeactivated = onModDeactivated
-M.onModManagerReady = resetDeliveryTemplates
+M.onModManagerReady = function()
+  invalidateDevKey()
+  resetDeliveryTemplates()
+end
+M.onOverhaulSetProfile = invalidateDevKey
 M.onClientEndMission = function()
   triggerOwners = {map = nil, byName = {}}
   resetDeliveryTemplates()
 end
 M.onFileChanged = function(filename)
+  invalidateDevKeyFile(filename)
   if type(filename) == "string" and filename:match("%.delivery%w+%.json$") then resetDeliveryTemplates() end
+end
+-- Stock broadcasts the batch before individual changes, whose consumers may query the key.
+M.onFilesChanged = function(files)
+  for _, file in pairs(files or {}) do invalidateDevKeyFile(file.filename) end
 end
 
 return M

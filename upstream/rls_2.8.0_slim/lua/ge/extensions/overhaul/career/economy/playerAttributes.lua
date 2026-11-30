@@ -1,11 +1,22 @@
 -- This Source Code Form is subject to the terms of the bCDDL, v. 1.1.
 -- If a copy of the bCDDL was not distributed with this
 -- file, You can obtain one at http://beamng.com/bCDDL-1.1.txt
+
+-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul
+-- RLS modifications: Copyright (C) RLS Modding
 -- Fork of stock lua/ge/extensions/career/modules/playerAttributes.lua (BeamNG 0.40).
 -- Player attribute values (money, XP, reputation) with their change log; every money change posts to the wallet.
 -- Keeps the stock layout on purpose so it still diffs against stock.
 
 local M = {}
+require("overhaul/lib/progression/logbookRegistry").registerType("overhaul.levelUp", function(data)
+  if type(data.name) ~= "string" or type(data.level) ~= "number" then return end
+  local fallback = "Level " .. tostring(data.level)
+  local label = data.levelLabel
+  local text = type(label) == "string" and label ~= ""
+    and translateLanguage(label, label:match("^ui%.") and fallback or label) or fallback
+  return {icon = "checkmark", title = string.format("%s: Level %d", data.name, data.level), label = "Level up", text = text}
+end, "overhaul.playerAttributes")
 -- Debug log helper; replace the body with a no-op to silence it.
 local dlog = function(m) log("D","",m) end
 
@@ -137,11 +148,11 @@ local function resolveBranchLevelFromValue(value, branch, attributeKey)
   return byAttributeKey or byBranchId or 0
 end
 
+
 local function normalizeLevelLabel(label, fallbackLevel)
-  if type(label) == "string" and label ~= "" then
-    return label
-  end
-  return "Level " .. tostring(fallbackLevel or 0)
+  local fallback = "Level " .. tostring(fallbackLevel or 0)
+  if type(label) ~= "string" or label == "" then return fallback end
+  return translateLanguage(label, label:match("^ui%.") and fallback or label)
 end
 
 local function getTranslatedName(name)
@@ -236,7 +247,7 @@ local function getRewardDisplayName(attributeKey)
   if attributeKey == "vouchers" then return "ui.pause.career.historyRewardVouchers" end
   if attributeKey == "reputation" then return "ui.pause.career.historyRewardReputation" end
 
-  local branch = getBranchForAttributeKey(attributeKey)
+  local branch = getBranchForAttributeKey(canonicalAttributeKey(attributeKey))
   if branch then
     return {
       txt = "ui.pause.career.historyRewardBranchXp",
@@ -295,6 +306,7 @@ end
 -- enabled tag and in total, organization interaction for reputation.
 local function applyAttributeChange(attributeName, value, tags)
   local attribute = attributes[attributeName]
+  local previousValue = attribute.value
   attribute.value = clamp(attribute.value + value, attribute.min or -math.huge, attribute.max or math.huge)
   for tag, en in pairs(tags) do
 
@@ -314,6 +326,7 @@ local function applyAttributeChange(attributeName, value, tags)
 
   if attributeName:endswith("Reputation") then
     local orgId = attributeName:sub(1, -11)
+    extensions.hook("onOverhaulOrganizationReputationChanged", orgId, previousValue, attribute.value)
     overhaul_career_career.interactWithOrganization(orgId)
   end
   attributes[attributeName] = attribute
@@ -365,6 +378,10 @@ local function addAttributes(change, reason, fullprice, onRecorded)
 
   local levelUpEntries = collectLevelUpCelebrations(change, reason, valueBeforeByAttribute, attributes)
   if #levelUpEntries > 0 then
+    for _, entry in ipairs(levelUpEntries) do
+      local ok, problem = pcall(extensions.hook, "onOverhaulLogbookEvent", "overhaul.levelUp", entry.animationData)
+      if not ok and log then log("W", "playerAttributes", tostring(problem)) end
+    end
     guihooks.trigger("OpenCareerLevelUpCelebration", {entries = levelUpEntries})
   end
 
@@ -483,13 +500,26 @@ local function getAllAttributes()
 end
 
 
+-- The stock reward pill only has units for these keys; any other reward needs an icon,
+-- or the pill prints BngUnit's "Unknown unit type" error instead of the amount.
+local stockRewardUnits = {money = true, beamXP = true, vouchers = true}
+local fallbackRewardIcon = "star"
+
+-- Skill attribute keys often differ from the skill's path id (stamina, fre-*, delivery),
+-- so look the skill up by attribute key, not by path.
+local function gameplayRewardIcon(attributeKey)
+  if stockRewardUnits[attributeKey] then return nil end
+  local branch = getBranchForAttributeKey(canonicalAttributeKey(attributeKey))
+  return branch and branch.icon or fallbackRewardIcon
+end
+
 local function buildGameplayRewards(attributeChange)
   local rewards = {}
   for _, key in ipairs(overhaul_career_progression_skills.orderAttributeKeysByBranchOrder(tableKeys(attributeChange or {}))) do
     if key:endswith("Reputation") then
       table.insert(rewards, formatReward({attributeKey = "reputation", rewardAmount = attributeChange[key], icon="peopleOutline"}))
     else
-      table.insert(rewards, formatReward({attributeKey = key, rewardAmount = attributeChange[key], icon = overhaul_career_progression_skills.getBranchIcon(key)}))
+      table.insert(rewards, formatReward({attributeKey = key, rewardAmount = attributeChange[key], icon = gameplayRewardIcon(key)}))
     end
   end
   return rewards
@@ -758,6 +788,8 @@ M.getRewardDisplayName = getRewardDisplayName
 M.getRecentFinancialChanges = getRecentFinancialChanges
 M.getFinancialHistory = getFinancialHistory
 M.getFinancialHistoryView = getFinancialHistoryView
+M.onReloadLocales = financeReadModel.invalidateLabels
+M.onLanguageChanged = financeReadModel.invalidateLabels
 M.getGameplayHistory = getGameplayHistory
 M.getCareerHistoryInfo = getCareerHistoryInfo
 M.getAttributeLog = function() return attributeLog end

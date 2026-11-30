@@ -36,8 +36,8 @@ function part.new(inputs)
     cost = math.max(1, tonumber(cost) or freshValue)
     local marketAnchor = freshValue * FRESH_VALUE_MARKET_MULTIPLIER
     local costFloor = cost * LANDED_COST_FLOOR_MULTIPLIER
-    local brandPremium = math.min(0.10, math.max(0, tonumber(state and state.brandPopularity) or 0) / 1000)
-    local awarenessPremium = math.min(0.05, math.max(0, tonumber(blueprint and blueprint.awareness) or 0) / 2000)
+    local brandPremium = inputs.config.BRAND_PRICE_BONUS_MAX * math.min(1, math.max(0, tonumber(state and state.brandPopularity) or 0) / 100)
+    local awarenessPremium = inputs.config.PRODUCT_PRICE_BONUS_MAX * math.min(1, math.max(0, tonumber(blueprint and blueprint.awareness) or 0) / 100)
     return math.max(marketAnchor, costFloor) * (1 + brandPremium + awarenessPremium)
   end
 
@@ -94,7 +94,7 @@ function part.new(inputs)
   local function saleCandidates(id, state)
     local rows = {}
     for _, blueprint in pairs(state.blueprints or {}) do
-      if blueprint.listed and #host.warehousePackages(id, blueprint.id) > 0 then rows[#rows + 1] = blueprint end
+      if blueprint.listed and not blueprint.removed and #host.warehousePackages(id, blueprint.id) > 0 then rows[#rows + 1] = blueprint end
     end
     table.sort(rows, function(a, b)
       local aId, bId = tonumber(a.id), tonumber(b.id)
@@ -107,7 +107,7 @@ function part.new(inputs)
   -- Keeps the current listing's countdown while it still has stock; otherwise picks the next listing after the cursor.
   local function ensureSalesCycle(id, state)
     local current = state.salesCurrentBlueprintId and state.blueprints[tostring(state.salesCurrentBlueprintId)]
-    if current and current.listed and #host.warehousePackages(id, current.id) > 0 then
+    if current and current.listed and not current.removed and #host.warehousePackages(id, current.id) > 0 then
       if not state.salesCycleDurationSeconds or state.salesCycleDurationSeconds <= 0 then
         state.salesCycleDurationSeconds = saleCycleSeconds(current, landedCost(current, state.lines), state)
         if state.salesCycleMigrationRatio then
@@ -193,6 +193,10 @@ function part.new(inputs)
     local state = host.ensureState(id)
     local blueprint = state.blueprints[tostring(blueprintId)]
     if not blueprint then return {success = false, message = "Certified engine blueprint not found."} end
+    if listed == true and blueprint.removed then return {success = false, message = "Restore this blueprint before listing it for sale."} end
+    if listed == true and blueprint.certification and blueprint.certification.status ~= "passed" then
+      return {success = false, message = blueprint.certification.reason or "This blueprint no longer passes its torque limit."}
+    end
     normalizeBlueprintPrice(blueprint, state)
     blueprint.listed = listed == true
     if tostring(state.salesCurrentBlueprintId or "") == tostring(blueprintId) then resetSalesCycle(state) end
@@ -222,6 +226,7 @@ function part.new(inputs)
     ensureSalesCycle = ensureSalesCycle,
     landedCost = landedCost,
     normalizeBlueprintPrice = normalizeBlueprintPrice,
+    resetSalesCycle = resetSalesCycle,
     saleCycleSeconds = saleCycleSeconds,
     salePriceLimit = salePriceLimit,
     setBlueprintListed = setBlueprintListed,

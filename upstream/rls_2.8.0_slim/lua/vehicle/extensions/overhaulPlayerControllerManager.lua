@@ -1,6 +1,7 @@
 -- GE-callable API: enable(sequence), disable(sequence).
 -- The monotonic sequence rejects stale GE toggles; player/controllerSeam.lua owns the controller adapter.
 local M = {}
+local geCallback = require('vehicle/overhaul/geCallback')
 
 local generation = -1
 local active = false
@@ -86,6 +87,8 @@ local function activatePlayer()
       return original(requestedName, ...)
     end)
   end
+  -- GE may have sent movement settings before this asynchronously loaded controller existed.
+  obj:queueGameEngineLua(geCallback.command("playerControllerReady", tostring(obj:getId())))
 end
 
 local function setActive(enabled, sequence)

@@ -1,3 +1,7 @@
+<!-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul ; additional permission: licenses/RLS-BeamNG-Permission.txt
+     Copyright (C) RLS Modding
+     SPDX-License-Identifier: AGPL-3.0-only -->
+
 <template>
   <dl v-if="rewards.length" class="reward-values">
     <div v-for="reward in rewards" :key="reward.attributeKey" class="reward-value" :class="{ negative: reward.rewardAmount < 0 }">
@@ -11,7 +15,9 @@
 <script setup>
 import { BngIcon, icons } from "@/common/components/base"
 import { useBridge } from "@/bridge"
-import { $translate } from "@/services/translation"
+import { $translate as gameTranslate } from "@/services/translation"
+import { createDeliveryTranslator } from "../utils/deliveryTranslations.js"
+const $translate = createDeliveryTranslator(gameTranslate)
 const { units } = useBridge()
 const formatRewardAmount = reward => reward.attributeKey === "money"
   ? units.beamBucks(reward.rewardAmount)

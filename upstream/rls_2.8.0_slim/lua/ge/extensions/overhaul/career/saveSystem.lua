@@ -1,6 +1,9 @@
 -- This Source Code Form is subject to the terms of the bCDDL, v. 1.1.
 -- If a copy of the bCDDL was not distributed with this
 -- file, You can obtain one at http://beamng.com/bCDDL-1.1.txt
+
+-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul
+-- RLS modifications: Copyright (C) RLS Modding
 -- Fork of stock lua/ge/extensions/career/saveSystem.lua (BeamNG 0.40).
 -- Career save slots: profiles, autosave rotation and the queued pipeline that commits one save.
 -- Reading order: requires, config, state, write queue, capture, gates, profile folders, save lifecycle, write pump, update, exit, public API.
@@ -27,13 +30,15 @@ saveStore.registerKeys({
 local saveRoot = 'settings/cloud/overhaul/saves/'
 local saveSystemVersion = 64
 local backwardsCompVersion = 36
-local numberOfAutosaves = 3
+local numberOfAutosaves = 4
 local DEFAULT_AUTOSAVE_INTERVAL_MINUTES = 5
 local AUTOSAVE_STOP_TOLERANCE = 0.15
 local AUTOSAVE_STOP_TOLERANCE_SQ = AUTOSAVE_STOP_TOLERANCE * AUTOSAVE_STOP_TOLERANCE
 local SAVE_IN_FLIGHT_TIMEOUT_S = 45
 local STOP_SAMPLE_INTERVAL = 0.25 -- without a queued save the stop time is only sampled this often
 local WRITE_BUDGET_MS = 2.5
+-- A transaction save finishes sooner without long frames: the player keeps control while it writes.
+local FOREGROUND_WRITE_BUDGET_MS = 8
 local EXIT_WRITE_BUDGET_MS = 1000 -- leaving the level or game waits for the save, so it drains what is ready
 local WRITE_OPS_CAP = 1024
 local REUSE_MIN_BYTES = 16384 -- smaller captures are always encoded again
@@ -61,6 +66,9 @@ local saveTransition
 local queueSave = false
 local saveInProgress = false
 local pendingForceSave = false
+local pendingForegroundSave = false
+-- True only while every request merged into the queued save asked to skip live vehicle capture.
+local pendingSkipLiveCapture = false
 local pendingSaveName = nil
 local pendingVehiclesThumbnailUpdate
 local pendingManualSave = false
@@ -68,6 +76,8 @@ local inFlightManualSave = false
 local exitFlush = false
 local pendingExit
 local exitSaveFailed = false
+-- After a failed exit/reload save, the next exit or Ctrl+L continues without saving (avoids soft-lock).
+local exitBypassReady = false
 
 local syncSaveExtensionsDone
 local asyncSaveExtensions = {}
@@ -75,6 +85,8 @@ local saveGeneration = 0
 local activeSaveGeneration = 0
 local inFlightSaveName = nil
 local inFlightForceSave = false
+local inFlightForegroundSave = false
+local inFlightSkipLiveCapture = false
 local inFlightVehiclesThumbnailUpdate
 local infoData
 local saveDate
@@ -462,6 +474,7 @@ end
 local function clearQueuedSave()
   queueSave = false
   pendingForceSave, pendingManualSave = false, false
+  pendingForegroundSave, pendingSkipLiveCapture = false, false
   pendingSaveName, pendingVehiclesThumbnailUpdate = nil, nil
   pendingSaveSuccessSound = false
 end
@@ -538,6 +551,8 @@ end
 
 local function saveIsOlder(a, b)
   local left, right = validSaveSequence(a), validSaveSequence(b)
+  -- Legacy slots predate sequenced commits, regardless of clock changes.
+  if (left ~= nil) ~= (right ~= nil) then return left == nil end
   if left and right and left ~= right then return left < right end
   return (a.date or "0") < (b.date or "0")
 end
@@ -964,15 +979,31 @@ local function abortSaveInFlight(reason)
   activeWriters = {}
   resetQueues()
   table.clear(asyncSaveExtensions)
+  -- The retry is an ordinary save: it runs later, so it asks the cars again.
+  pendingSkipLiveCapture = false
   queueSave = isCareerActive()
   pendingManualSave = pendingManualSave or inFlightManualSave
   pendingForceSave = pendingForceSave or inFlightForceSave
+  pendingForegroundSave = pendingForegroundSave or inFlightForegroundSave
   pendingSaveName = pendingSaveName or inFlightSaveName
   mergeVehiclesThumbnailUpdate(inFlightVehiclesThumbnailUpdate)
   -- Never restore a complete stamp over partially replaced files.
   if backupReady and backupWasCurrent and saveInFlightProfile == currentProfile then currentSavePath = backupPath end
-  guihooks.trigger("toastrMsg", {type="error", label="career-save", title=_tr("ui.career.save.toast.failed.title"), msg=_tr("ui.career.save.toast.failed.msg") .. " " .. tostring(reason), config={timeOut=15000}})
-  guihooks.trigger("OverhaulSaveStatus", {state = "idle"})
+  -- Exit/reload was waiting on this save: next Ctrl+L or exit continues without saving.
+  local waitingForExit = pendingExit ~= nil
+  if waitingForExit then
+    exitBypassReady = true
+    exitFlush = false
+  end
+  -- Keep full native diagnostics in the toast so CI/tests and support can see mkdir/copy detail.
+  local detail = tostring(reason or "unknown error")
+  local playerTitle = "Career save failed"
+  local playerMsg = waitingForExit
+    and "Your last good save is kept. Press Ctrl+L again, or exit again, to continue without saving."
+    or "Your last good save is kept. Try Save again later. If you need to leave, press Ctrl+L twice to reload without saving."
+  guihooks.trigger("toastrMsg", {type="error", label="career-save", title=playerTitle, msg=playerMsg .. " (" .. detail .. ")", config={timeOut=15000}})
+  -- "failed" clears the Saving indicator (see saveStatus.js); reason/detail/exitBypassReady stay for soft-lock recovery.
+  guihooks.trigger("OverhaulSaveStatus", {state = "failed", reason = playerMsg, detail = detail, exitBypassReady = exitBypassReady == true})
   lifecycle.finish(saveTransition, "failed", {reason = reason})
   trace({kind = "finish", result = "failed", generation = activeSaveGeneration, reason = tostring(reason)})
   extensions.hook("onOverhaulSaveFailed", oldestSave)
@@ -1018,6 +1049,7 @@ local function saveCompleted()
   lastSaveStats = {captureMs = captureMs, files = fileCount, reused = reusedFiles, writeFrames = writeFrames,
     totalMs = clockMs() - snapshotStarted, snapshotMs = snapshotCopyMs, path = oldestSave}
   log("D", "saveSystem", string.format("save timing capture_ms=%.3f files=%d reused=%d write_frames=%d total_ms=%.3f snapshot_copy_ms=%.3f finalize_ms=%.3f path=%s", captureMs, fileCount, reusedFiles, writeFrames, clockMs() - snapshotStarted, snapshotCopyMs, clockMs() - finalizeStarted, oldestSave))
+  exitBypassReady = false
   guihooks.trigger("OverhaulSaveStatus", {state = queueSave and pendingManualSave and "deferred" or "saved"})
   if pendingSaveSuccessSound and not queueSave then
     pendingSaveSuccessSound = false
@@ -1159,10 +1191,13 @@ local function tryStartPendingSave()
   if shouldDeferAutosave() then return end
   local name, force, vehicles = pendingSaveName, pendingForceSave, pendingVehiclesThumbnailUpdate
   inFlightManualSave = pendingManualSave
+  inFlightForegroundSave, pendingForegroundSave = pendingForegroundSave, false
+  inFlightSkipLiveCapture, pendingSkipLiveCapture = pendingSkipLiveCapture and not exitFlush, false
   pendingManualSave, pendingForceSave, queueSave = false, false, false
   pendingSaveName, pendingVehiclesThumbnailUpdate = nil, nil
   trace({kind = "start", saveName = name, force = force == true, manual = inFlightManualSave == true,
-    thumbnails = type(vehicles) == "table" and #vehicles or 0, generation = saveGeneration + 1, exit = exitFlush == true})
+    thumbnails = type(vehicles) == "table" and #vehicles or 0, generation = saveGeneration + 1, exit = exitFlush == true,
+    liveCapture = not inFlightSkipLiveCapture})
   saveCurrentActual(vehicles, name, force)
 end
 flow.startPending = tryStartPendingSave
@@ -1179,6 +1214,9 @@ local function queueSaveRequest(vehiclesThumbnailUpdate, arg2, arg3)
   mergeVehiclesThumbnailUpdate(options.vehiclesThumbnailUpdate or vehiclesThumbnailUpdate)
   pendingManualSave = pendingManualSave or manual
   pendingForceSave = pendingForceSave or options.force == true
+  pendingForegroundSave = pendingForegroundSave or options.foreground == true
+  if saveInProgress and options.foreground == true then inFlightForegroundSave = true end
+  pendingSkipLiveCapture = options.liveCapture == false and (not queueSave or pendingSkipLiveCapture)
   pendingSaveName = name or pendingSaveName
   pendingSaveSuccessSound = pendingSaveSuccessSound or options.playSuccessSound == true or arg2 == true
   queueSave = true
@@ -1241,7 +1279,9 @@ end
 local function pumpSaveWrites()
   writeFrames = writeFrames + 1
   frameEncodeMs, frameIoMs = 0, 0
-  local drained, count, started = runWrites((exitFlush or pendingExit) and EXIT_WRITE_BUDGET_MS or WRITE_BUDGET_MS)
+  local budget = (exitFlush or pendingExit) and EXIT_WRITE_BUDGET_MS
+    or inFlightForegroundSave and FOREGROUND_WRITE_BUDGET_MS or WRITE_BUDGET_MS
+  local drained, count, started = runWrites(budget)
   if not drained then return false end
   if timingLog then
     log('D', 'saveSystem', string.format('save frame work_ms=%.3f encode_ms=%.3f write_ms=%.3f operations=%d remaining=%d', clockMs() - started, frameEncodeMs, frameIoMs, count, #writeQueue - writeIndex + 1))
@@ -1308,7 +1348,23 @@ local function flushSaveForExit(callback, captureFresh)
   if isCareerActive() and currentProfile then extensions.hook("onOverhaulBeforeSaveExit") end
   if not isCareerActive() or not currentProfile then
     clearQueuedSave()
+    exitBypassReady = false
     if callback then callback() end
+    return true
+  end
+  -- Prior exit/reload save already failed: continue without writing so the player is not soft-locked.
+  if exitBypassReady then
+    exitBypassReady = false
+    exitSaveFailed = false
+    clearQueuedSave()
+    local finish = callback or pendingExit
+    pendingExit, exitFlush = nil, false
+    if finish then
+      guihooks.trigger("toastrMsg", {type="warning", label="career-save", title="Continuing without saving",
+        msg="Career progress since the last good save was not written.", config={timeOut=10000}})
+      guihooks.trigger("OverhaulSaveStatus", {state = "idle"})
+      finish()
+    end
     return true
   end
   if callback then pendingExit = callback end
@@ -1338,7 +1394,7 @@ end
 
 local exitContinuations = {flushSaveForExit = flushSaveForExit}
 local reload = transitions.newReload({
-  cancelPendingExit = function() pendingExit, exitFlush = nil, false end,
+  cancelPendingExit = function() pendingExit, exitFlush, exitBypassReady = nil, false, false end,
   shouldSaveBeforeReload = function() return isCareerActive() and currentProfile and autosaveEnabled() and not saveInProgress end,
   saveCurrent = saveCurrent,
   -- Reload requests its fresh snapshot before flushing; do not queue another.
@@ -1368,6 +1424,8 @@ local function onOverhaulActive(active)
   pendingExit = nil
   reload.reset()
   exitFlush = false
+  exitBypassReady = false
+  exitSaveFailed = false
   stoppedFor = 0
   -- Deactivation unloads career modules before queued saves can run.
   if not saveInProgress then
@@ -1440,6 +1498,8 @@ M.clearRequestTrace = function() requestTrace = {} end
 M.getSaveKeyCoverage = getSaveKeyCoverage
 M.isSaveBusy = isSaveBusy
 M.isSavePending = isSavePending
+-- False while a transaction save keeps spawned cars' last known state instead of asking each car.
+M.capturesLiveVehicles = function() return not (saveInProgress and inFlightSkipLiveCapture) end
 M.flushSaveForExit = flushSaveForExit
 M.requestLuaReload = requestLuaReload
 M.onOverhaulActive = onOverhaulActive
@@ -1457,6 +1517,7 @@ M.jsonWriteFileSafe = jsonWriteFileSafe
 M.captureSaveWrites = captureSaveWrites
 M.withFeatureWrites = function(required, callback, ...) return featureWrites.scope(required, callback, ...) end
 M.getSaveWriter = getSaveWriter
+M.getImmediateWriter = function() return directWriter end
 -- `priority` work only starts or finishes async steps; it runs ahead of queued encoding.
 M.deferSaveWork = function(callback, filename, priority)
   if saveInProgress then

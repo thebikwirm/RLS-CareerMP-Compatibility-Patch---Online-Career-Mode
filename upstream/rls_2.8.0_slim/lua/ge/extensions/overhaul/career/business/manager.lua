@@ -1,5 +1,13 @@
 -- Business ownership, purchase financing and sale settlement for one career.
 -- Read type registration, saved ownership, purchasing, settlement, then lifecycle and public API.
+local recordSale = require("overhaul/lib/progression/logbookFeed").register("overhaul.businessSold", {
+  title = "Business sold", label = "Business", icon = "garage01"
+}, "career/business/manager.lua")
+
+local recordPurchase = require("overhaul/lib/progression/logbookFeed").register("overhaul.businessPurchased", {
+  title = "Business purchased", label = "Business", icon = "garage01"
+}, "career/business/manager.lua")
+
 local M = {}
 
 local bundles = require("overhaul/lib/business/bundles")
@@ -305,7 +313,9 @@ local function showPurchaseBusinessPrompt(businessType, businessId)
   
   local price = business.price or 0
   if price == 0 then
-    addPurchasedBusiness(businessType, businessId)
+    if addPurchasedBusiness(businessType, businessId) ~= false then
+      recordPurchase({name = business.name or "Business", money = 0})
+    end
     overhaul_career_saveSystem.saveCurrent(nil, {force = true})
     if businessCallbacks[businessType] and businessCallbacks[businessType].onMenuOpen then
       businessCallbacks[businessType].onMenuOpen(businessId)
@@ -371,6 +381,7 @@ local function buyBusiness()
         businessToPurchase = nil
         return false
       end
+      recordPurchase({name = business.name, money = -price.money.amount})
       if businessCallbacks[businessToPurchase.type] and businessCallbacks[businessToPurchase.type].onMenuOpen then
         businessCallbacks[businessToPurchase.type].onMenuOpen(businessToPurchase.id)
       end
@@ -399,6 +410,10 @@ end
 
 local function financeBusiness()
   if not businessToPurchase then return false end
+  if isPurchasedBusiness(businessToPurchase.type, businessToPurchase.id) then
+    businessToPurchase = nil
+    return false
+  end
   local business = businessToPurchase.facility
   if business.financingAllowed == false then
     log("W", "BusinessManager", "Rejected financing for outright-only business " .. tostring(businessToPurchase.id))
@@ -442,6 +457,8 @@ local function financeBusiness()
     businessCallbacks[businessToPurchase.type].onMenuOpen(businessToPurchase.id)
   end
   
+  recordPurchase({name = business.name, money = -downPaymentAmount,
+    detail = business.name .. " / Financed; down payment"})
   overhaul_career_saveSystem.saveCurrent(nil, {force = true})
   businessToPurchase = nil
   return true
@@ -545,12 +562,23 @@ local function buildSaleSettlementQuote(businessType, businessId, business)
   }
 end
 
+local function saleBlockReason(businessType, businessId)
+  local blocked = bundles.saleBlockReason(bundles.forBusiness(businessType, businessId))
+  if blocked then return blocked end
+  if businessType == 'racingTeam' then
+    local dyno = capabilities.peek('businessSession')
+    if dyno and dyno.isBusinessSessionBusy and dyno.isBusinessSessionBusy(businessId) then
+      return 'Finish the active dyno session before selling the Racing Team business.'
+    end
+  end
+end
+
 local function getSaleSettlementQuote(businessType, businessId)
   if not businessType or not businessId then return {success = false, error = "missing_business"} end
   if not isPurchasedBusiness(businessType, businessId) then return {success = false, error = "not_owned"} end
   local business = overhaul_world_facilities.getFacility(businessType, businessId)
   if not business then return {success = false, error = "business_not_found"} end
-  local blocked = bundles.saleBlockReason(bundles.forBusiness(businessType, businessId))
+  local blocked = saleBlockReason(businessType, businessId)
   if blocked then return {success = false, error = "bundle_in_use", message = blocked} end
   return buildSaleSettlementQuote(businessType, businessId, business)
 end
@@ -610,7 +638,7 @@ local function sellBusiness(businessType, businessId, expectedQuote)
       quote = quote
     }
   end
-  local blocked = bundles.saleBlockReason(bundles.forBusiness(businessType, businessId))
+  local blocked = saleBlockReason(businessType, businessId)
   if blocked then return {success = false, error = "bundle_in_use", message = blocked} end
 
   local proceedsAfterAccountDebt = math.max(0, quote.grossProceeds - quote.negativeAccountDebt)
@@ -646,6 +674,8 @@ local function sellBusiness(businessType, businessId, expectedQuote)
   local computer = capabilities.peek("businessComputer")
   if computer then computer.clearBusinessContext(businessId) end
 
+  recordSale({name = quote.businessName or "Business", money = math.floor(remainingAvailable + 0.5),
+    detail = (quote.businessName or "Business") .. " / Net sale proceeds"})
   overhaul_career_saveSystem.saveCurrent()
 
   local convertedDebt = (loanSettlement and loanSettlement.convertedPrincipal or quote.convertedLoanPrincipal or 0) + accountDebtShortfall

@@ -267,7 +267,7 @@ end
 
 local function awardCareer(money, xp, label)
   if not overhaul_career_career.isActive() then return end
-  overhaul_career_economy_payment.payout(require("overhaul/lib/finance/metadata").tagPayout({
+  return overhaul_career_economy_payment.payout(require("overhaul/lib/finance/metadata").tagPayout({
     amount = money,
     xp = { ["careerSkills-speed"] = xp },
     label = label .. " - Completion",
@@ -296,8 +296,9 @@ local function recordPullLeaderboard(raceLabel, inventoryId, completedDistance, 
   return newBest
 end
 
-local function notifyPullResult(raceLabel, completedDistance, fullPull, reason, invalid)
+local function notifyPullResult(raceLabel, completedDistance, fullPull, reason, invalid, historyPrize)
   local payload = {
+    historyPrize = historyPrize or 0,
     raceId = configValues.eventId,
     raceName = configValues.eventId,
     raceLabel = raceLabel,
@@ -358,8 +359,8 @@ local function finishPull(reason, invalid)
   local raceLabel = string.format("%s - %s", configValues.label, selectedSled.label or selectedSled.id)
   local inventoryId = getInventoryId(playerVehicleId)
   local newBest = recordPullLeaderboard(raceLabel, inventoryId, completedDistance, fullPull, money, invalid)
-  if not invalid then awardCareer(money, xp, raceLabel) end
-  notifyPullResult(raceLabel, completedDistance, fullPull, reason, invalid)
+  local accepted = not invalid and awardCareer(money, xp, raceLabel)
+  notifyPullResult(raceLabel, completedDistance, fullPull, reason, invalid, accepted == true and money or 0)
   showPullResult(completedDistance, fullPull, reason, invalid, money, xp, timeBonus, newBest)
 end
 

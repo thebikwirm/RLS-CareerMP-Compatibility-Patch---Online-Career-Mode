@@ -1,3 +1,7 @@
+<!-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul ; additional permission: licenses/RLS-BeamNG-Permission.txt
+     Copyright (C) RLS Modding
+     SPDX-License-Identifier: AGPL-3.0-only -->
+
 <!--
   Map of components/ChallengeDetailModal.vue
   Challenge detail owns the open session, preview data, seed-copy feedback and deletion action.
@@ -10,10 +14,9 @@
         v-if="open"
         v-bng-scoped-nav="{ activateOnMount: true, trapPolicy: 'always', autoFocusDelay: 0, canDeactivate: () => (onClose(), false) }"
         class="cdm-overlay">
-        <div class="cdm-content" @click.stop>
+        <div class="rls-house cdm-content" @click.stop>
             <div class="cdm-header">
                 <div class="cdm-header-left">
-                    <div class="cdm-icon" />
                     <div>
                         <div class="cdm-title-row">
                             <div class="cdm-title">{{ challenge?.name }}</div>
@@ -28,7 +31,7 @@
                         <div v-if="challenge?.shortDescription" class="cdm-desc">{{ challenge?.shortDescription }}</div>
                     </div>
                 </div>
-                <button class="cdm-close" @click="onClose" @mousedown.stop>×</button>
+                <HouseButton aria-label="Close" class="cdm-close" @click="onClose" @mousedown.stop>×</HouseButton>
             </div>
 
             <div class="cdm-body">
@@ -56,10 +59,10 @@
                 </div>
 
                 <div v-if="challenge && hasEconomy" class="cdm-section">
-                    <button class="cdm-econ-button" @click="openEconomyModal = true" @mousedown.stop>
+                    <HouseButton class="cdm-econ-button" @click="openEconomyModal = true" @mousedown.stop>
                         <span>View Economy Adjustments</span>
                         <span class="cdm-econ-button-icon">→</span>
-                    </button>
+                    </HouseButton>
                 </div>
 
                 <div v-if="challenge?.specialRules" class="cdm-special">
@@ -92,21 +95,21 @@
                     <div class="cdm-seed-title">Challenge Seed</div>
                     <div class="cdm-seed-row">
                         <input :value="challengeSeed" class="cdm-seed-input" readonly :placeholder="challengeSeed ? '' : 'Loading seed...'" />
-                        <button class="cdm-seed-copy" @click="copySeedToClipboard" @mousedown.stop :disabled="!challengeSeed">
+                        <HouseButton class="cdm-seed-copy" @click="copySeedToClipboard" @mousedown.stop :disabled="!challengeSeed">
                             {{ copyButtonText }}
-                        </button>
+                        </HouseButton>
                     </div>
                     <div v-if="!challengeSeed" class="cdm-seed-debug">Seed not loaded (check console for details)</div>
                 </div>
 
                 <div class="cdm-footer">
                     <div v-if="challenge?.isLocal" class="cdm-footer-actions">
-                        <button class="cdm-edit" @click="onEdit" @mousedown.stop>Edit</button>
-                        <button class="cdm-delete" @click="onDelete" @mousedown.stop>Delete</button>
+                        <HouseButton class="cdm-edit" @click="onEdit" @mousedown.stop>Edit</HouseButton>
+                        <HouseButton class="cdm-delete" variant="quiet-danger" @click="onDelete" @mousedown.stop>Delete</HouseButton>
                     </div>
                     <div class="cdm-footer-main">
-                        <button class="cdm-primary" @click="onSelect" @mousedown.stop>Select This Challenge</button>
-                        <button class="cdm-outline" @click="onClose" @mousedown.stop>Cancel</button>
+                        <HouseButton class="cdm-primary" variant="primary" @click="onSelect" @mousedown.stop>Select This Challenge</HouseButton>
+                        <HouseButton bng-scoped-nav-autofocus class="cdm-outline" variant="quiet" @click="onClose" @mousedown.stop>Cancel</HouseButton>
                     </div>
                 </div>
             </div>
@@ -119,20 +122,20 @@
             class="cdm-delete-overlay"
             @click.stop
             @mousedown.stop>
-            <div class="cdm-delete-modal" @click.stop @mousedown.stop>
+            <div class="rls-house cdm-delete-modal" @click.stop @mousedown.stop>
                 <div class="cdm-delete-header">
                     <div class="cdm-delete-title">Delete Challenge</div>
-                    <button class="cdm-delete-close" @click.stop="deleteConfirmOpen = false" @mousedown.stop>×</button>
+                    <HouseButton aria-label="Close" class="cdm-delete-close" @click.stop="deleteConfirmOpen = false" @mousedown.stop>×</HouseButton>
                 </div>
                 <div class="cdm-delete-body">
                     <p>Are you sure you want to delete "<strong>{{ challenge?.name }}</strong>"?</p>
                     <p class="cdm-delete-warning">This action cannot be undone.</p>
                 </div>
                 <div class="cdm-delete-footer">
-                    <button class="cdm-delete-cancel" @click.stop="deleteConfirmOpen = false" @mousedown.stop>Cancel</button>
-                    <button class="cdm-delete-confirm" @click.stop="confirmDelete" @mousedown.stop :disabled="deleting">
+                    <HouseButton class="cdm-delete-cancel" variant="quiet" @click.stop="deleteConfirmOpen = false" @mousedown.stop>Cancel</HouseButton>
+                    <HouseButton class="cdm-delete-confirm" variant="danger" @click.stop="confirmDelete" @mousedown.stop :disabled="deleting">
                         {{ deleting ? 'Deleting...' : 'Delete' }}
-                    </button>
+                    </HouseButton>
                 </div>
             </div>
         </div>
@@ -142,10 +145,10 @@
             class="cdm-econ-overlay"
             @click.stop="openEconomyModal = false"
             @mousedown.stop>
-            <div class="cdm-econ-modal" @click.stop @mousedown.stop>
+            <div class="rls-house cdm-econ-modal" @click.stop @mousedown.stop>
                 <div class="cdm-econ-modal-header">
                     <div class="cdm-econ-modal-title">Economy Adjustments</div>
-                    <button class="cdm-econ-modal-close" @click.stop="openEconomyModal = false" @mousedown.stop>×</button>
+                    <HouseButton aria-label="Close" class="cdm-econ-modal-close" @click.stop="openEconomyModal = false" @mousedown.stop>×</HouseButton>
                 </div>
                 <div class="cdm-econ-modal-body">
                     <div class="cdm-econ-modal-split">
@@ -172,7 +175,7 @@
                     </div>
                 </div>
                 <div class="cdm-econ-modal-footer">
-                    <button class="cdm-econ-modal-close-btn" @click.stop="openEconomyModal = false" @mousedown.stop>Close</button>
+                    <HouseButton class="cdm-econ-modal-close-btn" variant="primary" @click.stop="openEconomyModal = false" @mousedown.stop>Close</HouseButton>
                 </div>
             </div>
         </div>
@@ -180,6 +183,7 @@
 </template>
 
 <script setup>
+import HouseButton from '../../components/house/HouseButton.vue'
 import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { vBngScopedNav } from '@/common/directives'
 import { returnFocusToOpener } from '../../composables/useScreenEntryFocus'
@@ -197,17 +201,7 @@ const COPY_FEEDBACK_MS = 2000
 // Diagnostics go through safeLua: each context warns once, under the Overhaul prefix.
 const reportFailure = (why, error) => safeLua(() => { throw error }, why)
 
-// The CEF lock this modal holds. Unmounting while open releases it. Open and close keep their call order.
-let cefTypingHeld = false
-function setCefTyping(held) {
-    cefTypingHeld = held
-    const why = held ? 'Enable typing for the challenge detail modal' : 'Release typing for the challenge detail modal'
-    return safeLua(() => {
-        if (lua.setCEFTyping) safeLua(lua.setCEFTyping(held), why)
-        return true
-    }, why)
-}
-
+// This read-only dialog leaves controller menu input enabled.
 const props = defineProps({
     open: { type: Boolean, default: false },
     challenge: { type: Object, default: null },
@@ -231,12 +225,12 @@ watch(openEconomyModal, isOpen => {
     if (!isOpen && props.open) returnFocusToOpener(() => document.querySelector('.cdm-overlay .cdm-econ-button'))
 })
 
-function onClose() { 
+function onClose() {
     if (!props.open) return
-    emit('close') 
+    emit('close')
 }
-function onSelect() { 
-    emit('select') 
+function onSelect() {
+    emit('select')
 }
 async function onEdit() {
     if (!props.challenge || !props.challenge.id) return
@@ -250,7 +244,7 @@ function onDelete() {
 async function confirmDelete() {
     if (!props.challenge || !props.challenge.id) return
     if (deleting.value) return
-    
+
     deleting.value = true
     try {
         const result = await lua.overhaul_career_challengeModes.deleteChallenge(props.challenge.id)
@@ -284,13 +278,13 @@ function handleChallengeSeedResponse(payload) {
     if (!payload || payload.challengeId !== props.challenge?.id) {
         return
     }
-    
+
     if (!payload.success) {
         reportFailure('ChallengeDetailModal: seed encoding failed', payload.error)
         challengeSeed.value = ''
         return
     }
-    
+
     if (payload.seed && typeof payload.seed === 'string' && payload.seed.trim() !== '') {
         challengeSeed.value = payload.seed
     } else {
@@ -303,21 +297,21 @@ function loadChallengeSeed() {
         challengeSeed.value = ''
         return
     }
-    
+
     if (!lua.overhaul_career_challengeModes) {
         reportFailure('ChallengeDetailModal: challenge modes bridge missing', new Error('lua.overhaul_career_challengeModes is not available'))
         challengeSeed.value = ''
         return
     }
-    
+
     if (typeof lua.overhaul_career_challengeModes.requestChallengeSeeded !== 'function') {
         reportFailure('ChallengeDetailModal: requestChallengeSeeded missing', new Error('requestChallengeSeeded is not a function'))
         challengeSeed.value = ''
         return
     }
-    
+
     challengeSeed.value = ''
-    
+
     try {
         lua.overhaul_career_challengeModes.discoverChallenges()
         lua.overhaul_career_challengeModes.requestChallengeSeeded(props.challenge.id)
@@ -348,11 +342,11 @@ function handleChallengeEditDataResponse(payload) {
         reportFailure('ChallengeDetailModal: challenge data load failed', payload?.error)
         return
     }
-    
+
     if (payload.challengeId !== props.challenge?.id) {
         return
     }
-    
+
     fullChallengeData.value = payload.data
 }
 
@@ -375,8 +369,6 @@ async function loadMaps() {
 
 watch(() => props.open, (isOpen) => {
     if (!isOpen) {
-        // A synchronous bridge failure used to abort before clearing the detail; keep that boundary.
-        if (!setCefTyping(false)) return
         fullChallengeData.value = null
         return
     }
@@ -392,8 +384,7 @@ watch(() => props.open, (isOpen) => {
     loadChallengeSeed()
     loadMaps()
     copyButtonText.value = 'Copy Seed'
-    
-    setCefTyping(true)
+
 })
 
 watch(() => props.challenge, () => {
@@ -415,7 +406,7 @@ watch(() => props.editorData, () => {
 onMounted(() => {
     events.on('challengeSeedResponse', handleChallengeSeedResponse)
     events.on('challengeEditDataResponse', handleChallengeEditDataResponse)
-    
+
     if (props.open && props.challenge?.id) {
         try {
             lua.overhaul_career_challengeModes.requestChallengeDataForEdit(props.challenge.id)
@@ -425,15 +416,12 @@ onMounted(() => {
         loadChallengeSeed()
         loadMaps()
         copyButtonText.value = 'Copy Seed'
-        
-        setCefTyping(true)
     }
 })
 
 onBeforeUnmount(() => {
     events.off('challengeSeedResponse', handleChallengeSeedResponse)
     events.off('challengeEditDataResponse', handleChallengeEditDataResponse)
-    if (cefTypingHeld) safeLua(() => setCefTyping(false), 'ChallengeDetailModal failed to release typing on unmount')
 })
 
 const displayChallenge = computed(() => {
@@ -444,7 +432,7 @@ const displayChallenge = computed(() => {
 const startingCashDisplay = computed(() => {
     const challenge = fullChallengeData.value || props.challenge
     if (!challenge) return null
-    
+
     // Check multiple possible field names
     const amount = challenge.startingCash || challenge.startingCapital
     if (amount !== undefined && amount !== null) {
@@ -458,32 +446,32 @@ const startingCashDisplay = computed(() => {
 const objectiveDisplay = computed(() => {
     const challenge = fullChallengeData.value || props.challenge
     if (!challenge) return null
-    
+
     // If we have a direct objective name, use it
     if (challenge.objective) return challenge.objective
-    
+
     // Otherwise look up the win condition name
     if (challenge.winCondition && props.editorData?.winConditions) {
         const wc = props.editorData.winConditions.find(w => w.id === challenge.winCondition)
         if (wc) return wc.name
     }
-    
+
     return null
 })
 
 const objectiveDescriptionDisplay = computed(() => {
     const challenge = fullChallengeData.value || props.challenge
     if (!challenge) return null
-    
+
     // If we have a direct description, use it
     if (challenge.objectiveDescription) return challenge.objectiveDescription
-    
+
     // Otherwise look up the win condition description
     if (challenge.winCondition && props.editorData?.winConditions) {
         const wc = props.editorData.winConditions.find(w => w.id === challenge.winCondition)
         if (wc) return wc.description
     }
-    
+
     return null
 })
 
@@ -500,7 +488,7 @@ const allTypes = computed(() => {
 const challengeVariables = computed(() => {
     const challenge = fullChallengeData.value || props.challenge
     if (!challenge) return []
-    
+
     let winConditionId = challenge.winCondition
     if (!winConditionId && challenge.objective) {
         const winCondition = props.editorData?.winConditions?.find(w => w.name === challenge.objective)
@@ -508,16 +496,16 @@ const challengeVariables = computed(() => {
             winConditionId = winCondition.id
         }
     }
-    
+
     if (!winConditionId) {
         return []
     }
-    
+
     const winCondition = props.editorData?.winConditions?.find(w => w.id === winConditionId)
     if (!winCondition || !winCondition.variables) {
         return []
     }
-    
+
     const availableGarages = props.editorData?.availableGarages || []
     const garageMap = new Map()
     availableGarages.forEach(garage => {
@@ -525,28 +513,28 @@ const challengeVariables = computed(() => {
             garageMap.set(garage.id, garage.name)
         }
     })
-    
+
     const result = []
     for (const [variableId, definition] of Object.entries(winCondition.variables)) {
         let value = challenge[variableId]
         if (value === undefined && definition.default !== undefined) {
             value = definition.default
         }
-        
+
         if (definition.type === 'array' || definition.type === 'multiselect') {
             if (value === undefined || value === null) {
                 value = []
             }
         }
-        
+
         if (value === undefined) {
             continue
         }
-        
+
         let displayValue = value
         let colorClass = 'cdm-blue'
         let isMoney = false
-        
+
         if (definition.type === 'boolean') {
             displayValue = value ? 'Yes' : 'No'
             colorClass = value ? 'cdm-green' : 'cdm-red'
@@ -597,7 +585,7 @@ const challengeVariables = computed(() => {
                 continue
             }
         }
-        
+
         result.push({
             name: variableId,
             label: definition.label || variableId,
@@ -606,13 +594,13 @@ const challengeVariables = computed(() => {
             colorClass: colorClass
         })
     }
-    
+
     result.sort((a, b) => {
         const da = (winCondition.variables[a.name]?.order) || 0
         const db = (winCondition.variables[b.name]?.order) || 0
         return da - db
     })
-    
+
     return result
 })
 function parseLegacyLoanAmount(amount) {
@@ -628,24 +616,24 @@ function parseLoanInterest(interest) {
 const hasDebt = computed(() => {
     const challenge = fullChallengeData.value || props.challenge
     if (!challenge) return false
-    
+
     if (challenge.loans && challenge.loans.amount && challenge.loans.amount > 0) {
         return true
     }
-    
+
     const loanAmount = challenge.loanAmount
     if (loanAmount && typeof loanAmount === 'string') {
         const numAmount = parseLegacyLoanAmount(loanAmount)
         return numAmount > 0
     }
-    
+
     return (typeof loanAmount === 'number' && loanAmount > 0) || false
 })
 // Compact million/k forms and per-payment rounding are the modal's own wording, not units.formatMoney output.
 const debtSummary = computed(() => {
     const challenge = fullChallengeData.value || props.challenge
     if (!challenge || !hasDebt.value) return null
-    
+
     let amount = 0
     if (challenge.loans && challenge.loans.amount) {
         amount = challenge.loans.amount
@@ -656,12 +644,12 @@ const debtSummary = computed(() => {
             amount = challenge.loanAmount
         }
     }
-    
+
     let interest = challenge.loans?.interest || challenge.loanInterest || challenge.interestRate
     if (interest === undefined || interest === null) return null
-    
+
     interest = parseLoanInterest(interest)
-    
+
     let payments = challenge.loans?.payments || challenge.loanPayments
     if (payments === undefined || payments === null) {
         const paymentSchedule = challenge.paymentSchedule
@@ -676,7 +664,7 @@ const debtSummary = computed(() => {
             return null
         }
     }
-    
+
     if (typeof payments === 'string') {
         const match = payments.match(/(\d+)\s+payments/)
         if (match) {
@@ -690,18 +678,18 @@ const debtSummary = computed(() => {
             }
         }
     }
-    
-    const amountStr = amount >= 1000000 
+
+    const amountStr = amount >= 1000000
         ? (amount / 1000000).toFixed(1).replace(/\.0$/, '') + ' million'
         : Number(amount).toLocaleString()
-    
+
     const interestStr = (Number(interest) * 100).toFixed(0) + '%'
-    
+
     const perPayment = amount / payments * (1 + (Number(interest) || 0))
     const perPaymentStr = perPayment >= 1000
         ? (perPayment / 1000).toFixed(1).replace(/\.0$/, '') + 'k'
         : Math.round(perPayment).toLocaleString()
-    
+
     // Pieces, so the template can put the currency glyph before each amount.
     return { amount: amountStr, interest: interestStr, payments, perPayment: perPaymentStr }
 })
@@ -738,7 +726,7 @@ const startingGaragesDisplay = computed(() => {
     if (!challenge?.startingGarages || !Array.isArray(challenge.startingGarages) || challenge.startingGarages.length === 0) {
         return null
     }
-    
+
     const availableGarages = props.editorData?.availableGarages || []
     const garageMap = new Map()
     availableGarages.forEach(garage => {
@@ -746,30 +734,32 @@ const startingGaragesDisplay = computed(() => {
             garageMap.set(garage.id, garage.name)
         }
     })
-    
+
     const garageNames = challenge.startingGarages
         .map(id => garageMap.get(id) || id)
         .filter(Boolean)
-    
+
     return garageNames.length > 0 ? garageNames.join(', ') : null
 })
 
 const startingMapDisplay = computed(() => {
     const challenge = fullChallengeData.value || props.challenge
     if (!challenge?.map) return null
-    
+
     const map = mapOptions.value.find(m => m.id === challenge.map)
     return map ? map.name : challenge.map
 })
 </script>
 
 <style scoped lang="scss">
+@use "@/styles/rls_career_overhaul/modules/career/styles/rlsHouse.scss" as *;
+
 @use "@/styles/modules/mixins" as *;
 
 .cdm-overlay {
     position: fixed;
     inset: 0;
-    background: radial-gradient(ellipse at center, rgba(2, 8, 23, 0.6), rgba(2, 8, 23, 0.75));
+    background: rgba(0, 0, 0, 0.55);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -779,9 +769,9 @@ const startingMapDisplay = computed(() => {
 .cdm-content {
     width: min(60em, 90vw);
     max-width: calc(100vw - 2em);
-    background: rgba(15, 23, 42, 0.98);
-    border: 1px solid rgba(71, 85, 105, 0.6);
-    border-radius: 14px;
+    background: #1a1a1c;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-control);
     box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6);
     color: #fff;
     padding: 1em 1em 0.75em;
@@ -795,7 +785,7 @@ const startingMapDisplay = computed(() => {
     align-items: flex-start;
     justify-content: space-between;
     padding-bottom: 1em;
-    border-bottom: 1px solid rgba(100, 116, 139, 0.2);
+    border-bottom: 1px solid var(--line);
 }
 
 .cdm-header-left {
@@ -803,16 +793,6 @@ const startingMapDisplay = computed(() => {
     gap: 0.875em;
     align-items: flex-start;
     flex: 1;
-}
-
-.cdm-icon {
-    width: 2.5em;
-    height: 2.5em;
-    border-radius: 10px;
-    background: rgba(59, 130, 246, 0.2);
-    border: 1px solid rgba(59, 130, 246, 0.3);
-    flex-shrink: 0;
-    aspect-ratio: 1;
 }
 
 .cdm-title-row {
@@ -837,7 +817,7 @@ const startingMapDisplay = computed(() => {
 }
 
 .cdm-desc {
-    color: #cbd5e1;
+    color: var(--muted);
     font-size: 0.9em;
     margin-top: 0.5em;
     line-height: 1.5;
@@ -852,7 +832,7 @@ const startingMapDisplay = computed(() => {
 }
 
 .cdm-diff-easy {
-    color: #34d399;
+    color: var(--ok);
     border-color: rgba(52, 211, 153, 0.5);
     background: rgba(52, 211, 153, 0.15);
 }
@@ -870,7 +850,7 @@ const startingMapDisplay = computed(() => {
 }
 
 .cdm-diff-exteme {
-    color: #f87171;
+    color: var(--bad);
     border-color: rgba(248, 113, 113, 0.5);
     background: rgba(248, 113, 113, 0.15);
 }
@@ -882,30 +862,14 @@ const startingMapDisplay = computed(() => {
 }
 
 .cdm-badge-local {
-    color: #60a5fa;
-    border-color: rgba(96, 165, 250, 0.5);
-    background: rgba(96, 165, 250, 0.15);
+    color: var(--muted);
+    border-color: var(--line);
+    background: var(--panel);
 }
 
 .cdm-time {
-    color: #94a3b8;
+    color: var(--faint);
     font-size: 0.75em;
-}
-
-.cdm-close {
-    background: transparent;
-    border: 0;
-    color: #94a3b8;
-    font-size: 1.5em;
-    cursor: pointer;
-    padding: 0.25em;
-    line-height: 1;
-    transition: color 0.2s ease;
-    flex-shrink: 0;
-}
-
-.cdm-close:hover {
-    color: #e2e8f0;
 }
 
 .cdm-body {
@@ -916,9 +880,9 @@ const startingMapDisplay = computed(() => {
 }
 
 .cdm-overview {
-    background: rgba(30, 41, 59, 0.4);
-    border: 1px solid rgba(100, 116, 139, 0.3);
-    border-radius: 12px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-control);
     padding: 1.25em;
     display: flex;
     flex-direction: column;
@@ -937,7 +901,7 @@ const startingMapDisplay = computed(() => {
 }
 
 .cdm-starting-cash-label {
-    color: #94a3b8;
+    color: var(--faint);
     font-size: 0.8em;
     margin-bottom: 0.4em;
     text-transform: uppercase;
@@ -953,7 +917,7 @@ const startingMapDisplay = computed(() => {
 
 .cdm-starting-location {
     padding-top: 0.75em;
-    border-top: 1px solid rgba(100, 116, 139, 0.25);
+    border-top: 1px solid var(--line);
     display: flex;
     flex-direction: column;
     gap: 0.5em;
@@ -966,26 +930,26 @@ const startingMapDisplay = computed(() => {
 }
 
 .cdm-location-label {
-    color: #94a3b8;
+    color: var(--faint);
     font-size: 0.85em;
     font-weight: 500;
     min-width: fit-content;
 }
 
 .cdm-location-value {
-    color: #60a5fa;
+    color: var(--muted);
     font-size: 0.9em;
 }
 
 .cdm-debt-compact {
     background: rgba(239, 68, 68, 0.15);
     border: 1px solid rgba(239, 68, 68, 0.4);
-    border-radius: 8px;
+    border-radius: var(--radius-control);
     padding: 0.6em 1em;
     display: flex;
     gap: 0.5em;
     align-items: baseline;
-    white-space: nowrap;
+    white-space: normal;
 }
 
 .cdm-debt-label {
@@ -1011,14 +975,14 @@ const startingMapDisplay = computed(() => {
 }
 
 .cdm-card {
-    background: rgba(30, 41, 59, 0.6);
-    border: 1px solid rgba(100, 116, 139, 0.35);
-    border-radius: 10px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-control);
     padding: 0.75em;
 }
 
 .cdm-card-label {
-    color: #94a3b8;
+    color: var(--faint);
     font-size: 0.8em;
     margin-bottom: 0.35em;
 }
@@ -1035,36 +999,36 @@ const startingMapDisplay = computed(() => {
 }
 
 .cdm-chip {
-    background: rgba(59, 130, 246, 0.15);
-    border: 1px solid rgba(59, 130, 246, 0.4);
-    color: #93c5fd;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    color: #fff;
     padding: 0.4em 0.75em;
     border-radius: 6px;
     font-size: 0.85em;
     line-height: 1.3;
     font-weight: 500;
-    transition: all 0.2s ease;
+
 }
 
 .cdm-chip:hover {
-    background: rgba(59, 130, 246, 0.25);
-    border-color: rgba(59, 130, 246, 0.6);
+    background: var(--panel);
+    border-color: var(--line);
     transform: translateY(-1px);
 }
 
 .cdm-chip-empty {
-    color: #94a3b8;
+    color: var(--faint);
     font-size: 0.9em;
     font-style: italic;
     margin-top: 0.5em;
 }
 
 .cdm-green {
-    color: #34d399;
+    color: var(--ok);
 }
 
 .cdm-red {
-    color: #f87171;
+    color: var(--bad);
 }
 
 .cdm-orange {
@@ -1072,13 +1036,13 @@ const startingMapDisplay = computed(() => {
 }
 
 .cdm-blue {
-    color: #60a5fa;
+    color: var(--muted);
 }
 
 .cdm-special {
     background: rgba(245, 158, 11, 0.1);
     border: 1px solid rgba(245, 158, 11, 0.3);
-    border-radius: 12px;
+    border-radius: var(--radius-control);
     padding: 1em;
 }
 
@@ -1096,9 +1060,9 @@ const startingMapDisplay = computed(() => {
 }
 
 .cdm-objective {
-    background: rgba(59, 130, 246, 0.1);
-    border: 1px solid rgba(59, 130, 246, 0.3);
-    border-radius: 12px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-control);
     padding: 1.25em;
 }
 
@@ -1107,14 +1071,14 @@ const startingMapDisplay = computed(() => {
 }
 
 .cdm-objective-title {
-    color: #93c5fd;
+    color: #fff;
     font-weight: 600;
     font-size: 1.05em;
     margin-bottom: 0.5em;
 }
 
 .cdm-objective-text {
-    color: #bfdbfe;
+    color: var(--muted);
     line-height: 1.5;
     font-size: 0.95em;
 }
@@ -1132,7 +1096,7 @@ const startingMapDisplay = computed(() => {
 }
 
 .cdm-setting-label {
-    color: #94a3b8;
+    color: var(--faint);
     font-size: 0.85em;
     font-weight: 600;
     text-transform: uppercase;
@@ -1150,7 +1114,7 @@ const startingMapDisplay = computed(() => {
     flex-direction: column;
     gap: 0.75em;
     padding-top: 0.5em;
-    border-top: 1px solid rgba(100, 116, 139, 0.2);
+    border-top: 1px solid var(--line);
     margin-top: 0.5em;
 }
 
@@ -1166,83 +1130,9 @@ const startingMapDisplay = computed(() => {
     justify-content: flex-end;
 }
 
-.cdm-edit {
-    background: rgba(59, 130, 246, 0.2);
-    border: 1px solid rgba(59, 130, 246, 0.5);
-    color: #60a5fa;
-    padding: 0.5em 1em;
-    border-radius: 8px;
-    cursor: pointer;
-    font-size: inherit;
-}
-
-.cdm-edit:hover {
-    background: rgba(59, 130, 246, 0.3);
-}
-
-.cdm-delete {
-    background: rgba(239, 68, 68, 0.2);
-    border: 1px solid rgba(239, 68, 68, 0.5);
-    color: #f87171;
-    padding: 0.5em 1em;
-    border-radius: 8px;
-    cursor: pointer;
-    font-size: inherit;
-}
-
-.cdm-delete:hover {
-    background: rgba(239, 68, 68, 0.3);
-}
-
-.cdm-primary {
-    background: linear-gradient(90deg, #2563eb, #1d4ed8);
-    border: 0;
-    color: #fff;
-    padding: 0.6em 1em;
-    border-radius: 8px;
-    cursor: pointer;
-    font-size: inherit;
-}
-
-.cdm-outline {
-    background: transparent;
-    border: 1px solid rgba(100, 116, 139, 0.5);
-    color: #cbd5e1;
-    padding: 0.6em 1em;
-    border-radius: 8px;
-    cursor: pointer;
-    font-size: inherit;
-}
-
-.cdm-econ-button {
-    width: 100%;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    background: rgba(59, 130, 246, 0.15);
-    border: 1px solid rgba(59, 130, 246, 0.4);
-    color: #93c5fd;
-    border-radius: 10px;
-    padding: 0.75em 1em;
-    cursor: pointer;
-    font-size: inherit;
-    font-weight: 500;
-    transition: all 0.2s ease;
-}
-
-.cdm-econ-button:hover {
-    background: rgba(59, 130, 246, 0.25);
-    border-color: rgba(59, 130, 246, 0.6);
-    transform: translateY(-1px);
-}
-
 .cdm-econ-button-icon {
     font-size: 1.1em;
     transition: transform 0.2s ease;
-}
-
-.cdm-econ-button:hover .cdm-econ-button-icon {
-    transform: translateX(3px);
 }
 
 .cdm-econ-overlay {
@@ -1253,13 +1143,12 @@ const startingMapDisplay = computed(() => {
     align-items: center;
     justify-content: center;
     z-index: 4000;
-    backdrop-filter: blur(4px);
 }
 
 .cdm-econ-modal {
-    background: rgba(15, 23, 42, 0.98);
-    border: 1px solid rgba(71, 85, 105, 0.6);
-    border-radius: 14px;
+    background: #1a1a1c;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-control);
     width: 90%;
     max-width: 50em;
     max-height: 85vh;
@@ -1274,33 +1163,13 @@ const startingMapDisplay = computed(() => {
     align-items: center;
     justify-content: space-between;
     padding: 1.25em 1.5em;
-    border-bottom: 1px solid rgba(71, 85, 105, 0.6);
+    border-bottom: 1px solid var(--line);
 }
 
 .cdm-econ-modal-title {
     font-size: 1.25em;
     font-weight: 600;
-    color: #e2e8f0;
-}
-
-.cdm-econ-modal-close {
-    background: transparent;
-    border: 0;
-    color: #94a3b8;
-    font-size: 1.5em;
-    cursor: pointer;
-    padding: 0.25em;
-    line-height: 1;
-    transition: color 0.2s ease;
-    width: 1.5em;
-    height: 1.5em;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-}
-
-.cdm-econ-modal-close:hover {
-    color: #e2e8f0;
+    color: #fff;
 }
 
 .cdm-econ-modal-body {
@@ -1323,13 +1192,13 @@ const startingMapDisplay = computed(() => {
 }
 
 .cdm-econ-modal-subtitle {
-    color: #93c5fd;
+    color: #fff;
     font-weight: 600;
     font-size: 0.95em;
     text-transform: uppercase;
     letter-spacing: 0.05em;
     padding-bottom: 0.5em;
-    border-bottom: 1px solid rgba(100, 116, 139, 0.3);
+    border-bottom: 1px solid var(--line);
 }
 
 .cdm-econ-modal-list {
@@ -1346,37 +1215,37 @@ const startingMapDisplay = computed(() => {
 }
 
 .cdm-econ-modal-list::-webkit-scrollbar-track {
-    background: rgba(30, 41, 59, 0.5);
+    background: var(--panel);
     border-radius: 3px;
 }
 
 .cdm-econ-modal-list::-webkit-scrollbar-thumb {
-    background: rgba(100, 116, 139, 0.5);
+    background: var(--line);
     border-radius: 3px;
 }
 
 .cdm-econ-modal-list::-webkit-scrollbar-thumb:hover {
-    background: rgba(100, 116, 139, 0.7);
+    background: var(--line);
 }
 
 .cdm-econ-modal-item {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    background: rgba(30, 41, 59, 0.6);
-    border: 1px solid rgba(100, 116, 139, 0.35);
-    border-radius: 8px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-control);
     padding: 0.75em 1em;
-    transition: all 0.2s ease;
+
 }
 
 .cdm-econ-modal-item:hover {
-    background: rgba(30, 41, 59, 0.8);
-    border-color: rgba(100, 116, 139, 0.5);
+    background: var(--panel);
+    border-color: var(--line);
 }
 
 .cdm-econ-modal-key {
-    color: #e2e8f0;
+    color: #fff;
     font-weight: 500;
     flex: 1;
 }
@@ -1384,54 +1253,38 @@ const startingMapDisplay = computed(() => {
 .cdm-econ-modal-value {
     font-weight: 600;
     margin-left: 1em;
-    white-space: nowrap;
+    white-space: normal;
 }
 
 .cdm-econ-modal-empty {
-    color: #94a3b8;
+    color: var(--faint);
     font-style: italic;
     text-align: center;
     padding: 1em;
     font-size: 0.9em;
 }
 
-.cdm-econ-up { color: #34d399; }
-.cdm-econ-down { color: #f87171; }
-.cdm-econ-zero { color: #f87171; }
-.cdm-econ-neutral { color: #e5e7eb; }
+.cdm-econ-up { color: var(--ok); }
+.cdm-econ-down { color: var(--bad); }
+.cdm-econ-zero { color: var(--bad); }
+.cdm-econ-neutral { color: #fff; }
 
 .cdm-econ-modal-footer {
     padding: 1em 1.5em;
-    border-top: 1px solid rgba(71, 85, 105, 0.6);
+    border-top: 1px solid var(--line);
     display: flex;
     justify-content: flex-end;
 }
 
-.cdm-econ-modal-close-btn {
-    background: linear-gradient(90deg, #2563eb, #1d4ed8);
-    border: 0;
-    color: #fff;
-    padding: 0.6em 1.25em;
-    border-radius: 8px;
-    cursor: pointer;
-    font-size: inherit;
-    font-weight: 500;
-    transition: opacity 0.2s ease;
-}
-
-.cdm-econ-modal-close-btn:hover {
-    opacity: 0.9;
-}
-
 .cdm-seed-section {
-    background: rgba(59, 130, 246, 0.08);
-    border: 1px solid rgba(59, 130, 246, 0.25);
-    border-radius: 12px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-control);
     padding: 1em;
 }
 
 .cdm-seed-title {
-    color: #93c5fd;
+    color: #fff;
     font-weight: 600;
     margin-bottom: 0.75em;
     font-size: 0.95em;
@@ -1445,42 +1298,21 @@ const startingMapDisplay = computed(() => {
 }
 
 .cdm-seed-input {
-    background: rgba(30, 41, 59, 0.6);
-    border: 1px solid rgba(100, 116, 139, 0.35);
-    color: #e2e8f0;
-    border-radius: 8px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    color: #fff;
+    border-radius: var(--radius-control);
     padding: 0.5em;
-    font-family: 'Courier New', monospace;
+    font-family: inherit;
     font-size: 0.9em;
     cursor: text;
     user-select: all;
 }
 
-.cdm-seed-copy {
-    background: linear-gradient(90deg, #2563eb, #1d4ed8);
-    border: 0;
-    color: #fff;
-    padding: 0.5em 1em;
-    border-radius: 8px;
-    cursor: pointer;
-    white-space: nowrap;
-    font-size: inherit;
-    transition: opacity 0.2s;
-}
-
-.cdm-seed-copy:hover:not(:disabled) {
-    opacity: 0.9;
-}
-
-.cdm-seed-copy:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
-}
-
 .cdm-seed-debug {
     margin-top: 0.5em;
     font-size: 0.75em;
-    color: #94a3b8;
+    color: var(--faint);
     font-style: italic;
 }
 
@@ -1498,9 +1330,9 @@ const startingMapDisplay = computed(() => {
 }
 
 .cdm-delete-modal {
-    background: rgba(15, 23, 42, 0.98);
-    border: 1px solid rgba(71, 85, 105, 0.6);
-    border-radius: 12px;
+    background: #1a1a1c;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-control);
     padding: 0;
     width: 90%;
     max-width: 25em;
@@ -1513,38 +1345,18 @@ const startingMapDisplay = computed(() => {
     align-items: center;
     justify-content: space-between;
     padding: 1.25em 1.5em;
-    border-bottom: 1px solid rgba(71, 85, 105, 0.6);
+    border-bottom: 1px solid var(--line);
 }
 
 .cdm-delete-title {
     font-size: 1.25em;
     font-weight: 600;
-    color: #e2e8f0;
-}
-
-.cdm-delete-close {
-    background: transparent;
-    border: 0;
-    color: #94a3b8;
-    font-size: 1.5em;
-    cursor: pointer;
-    padding: 0;
-    width: 1.5em;
-    height: 1.5em;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    line-height: 1;
-    aspect-ratio: 1;
-}
-
-.cdm-delete-close:hover {
-    color: #e2e8f0;
+    color: #fff;
 }
 
 .cdm-delete-body {
     padding: 1.5em;
-    color: #e2e8f0;
+    color: #fff;
 }
 
 .cdm-delete-body p {
@@ -1558,11 +1370,11 @@ const startingMapDisplay = computed(() => {
 }
 
 .cdm-delete-body strong {
-    color: #60a5fa;
+    color: var(--muted);
 }
 
 .cdm-delete-warning {
-    color: #f87171 !important;
+    color: var(--bad) !important;
     font-size: 0.875em;
 }
 
@@ -1570,43 +1382,8 @@ const startingMapDisplay = computed(() => {
     display: flex;
     gap: 0.75em;
     padding: 1em 1.5em;
-    border-top: 1px solid rgba(71, 85, 105, 0.6);
+    border-top: 1px solid var(--line);
     justify-content: flex-end;
-}
-
-.cdm-delete-cancel {
-    background: transparent;
-    border: 1px solid rgba(100, 116, 139, 0.5);
-    color: #cbd5e1;
-    padding: 0.6em 1.25em;
-    border-radius: 8px;
-    cursor: pointer;
-    font-size: inherit;
-}
-
-.cdm-delete-cancel:hover {
-    background: rgba(100, 116, 139, 0.2);
-    border-color: rgba(100, 116, 139, 0.7);
-}
-
-.cdm-delete-confirm {
-    background: linear-gradient(90deg, #ef4444, #dc2626);
-    border: 0;
-    color: #fff;
-    padding: 0.6em 1.25em;
-    border-radius: 8px;
-    cursor: pointer;
-    font-size: inherit;
-    font-weight: 500;
-}
-
-.cdm-delete-confirm:hover:not(:disabled) {
-    background: linear-gradient(90deg, #f87171, #ef4444);
-}
-
-.cdm-delete-confirm:disabled {
-    opacity: 0.6;
-    cursor: not-allowed;
 }
 
 /* Game currency glyph before amounts; inherits colour/size. */
@@ -1614,4 +1391,13 @@ const startingMapDisplay = computed(() => {
     margin-right: 0.1em;
     transform: translateY(0.08em);
 }
+
+
+.cdm-seed-input { @include house-focus; min-width: 0; }
+.cdm-starting-cash-value, .cdm-econ-modal-value { font-variant-numeric: tabular-nums; }
+.cdm-content, .cdm-econ-modal, .cdm-delete-modal { scrollbar-width: thin; scrollbar-color: var(--panel-hover) transparent; }
+.cdm-footer-main { flex-wrap: wrap; }
+.cdm-econ-button { width: 100%; }
+.cdm-econ-button :deep(.btn-label) { display: flex; justify-content: space-between; width: 100%; gap: 0.75em; }
+.cdm-econ-modal-close, .cdm-delete-close, .cdm-close { padding: 0.5em; }
 </style>

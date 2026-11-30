@@ -1,5 +1,13 @@
 -- Player loans: offers, calendar installments, missed payments, prepayment and business settlement.
 -- Config and state, calculations and payment helpers, update, lifecycle, public API and hooks.
+local recordPayoff = require("overhaul/lib/progression/logbookFeed").register("overhaul.loanPaidOff", {
+  title = "Loan paid off", label = "Loans", icon = "checkmark"
+}, "career/economy/loans.lua")
+
+local recordLoan = require("overhaul/lib/progression/logbookFeed").register("overhaul.loanOpened", {
+  title = "Loan opened", label = "Loans", icon = "carCoins"
+}, "career/economy/loans.lua")
+
 local M = {}
 
 local calendar = require("overhaul/lib/world/calendar")
@@ -368,6 +376,7 @@ local function removeCompletedLoan(loan, index)
   local completedOrg = loan.orgName or loan.orgId
   table.remove(activeLoans, index)
   overhaul_career_economy_credit.recordLoanCompleted()
+  recordPayoff({name = completedOrg, receipt = completedId})
   guihooks.trigger("loans:completed", { id = completedId, orgName = completedOrg })
   fireLoanPhoneNotification("loans.paidOff", "success", "Loan Paid Off",
     "Congratulations! Your loan with " .. completedOrg .. " has been fully paid off.")
@@ -531,8 +540,9 @@ local function takeLoan(orgId, amount, payments, rate, uncapped, businessAccount
     overhaul_career_economy_playerAttributes.addAttributes({money = amount}, {category = "loan", label = string.format("Loan received (%s)", loan.orgName)}, true)
   end
 
+  recordLoan({detail = loan.orgName .. (loan.businessAccountId and " / Business financing principal" or " / Loan principal"),
+    money = amount, receipt = loan.id})
   overhaul_career_saveSystem.saveCurrent()
-
   notifyLoanTaken(loan, amount, payments)
   return buildUiLoan(loan)
 end
@@ -548,6 +558,7 @@ local function createPersonalDebtLoan(orgId, amount, payments, rate)
   local loan = createLoanRecord(orgId, org, amount, rate or 0, payments, nil)
   table.insert(activeLoans, loan)
   overhaul_career_economy_credit.recordLoanTaken(orgId)
+  recordLoan({detail = loan.orgName .. " / Converted business debt", receipt = loan.id})
   overhaul_career_saveSystem.saveCurrent()
   fireLoanPhoneNotification("loans.approved", "info", "Debt Converted",
     "Converted $" .. string.format("%.2f", amount) .. " of business debt into a personal loan with " .. (loan.orgName or loan.orgId) .. ".")
@@ -637,6 +648,7 @@ local function prepayLoan(loanId, amount)
     local completedOrg = loan.orgName or loan.orgId
     table.remove(activeLoans, index)
     overhaul_career_economy_credit.recordLoanCompleted()
+    recordPayoff({name = completedOrg, receipt = completedId})
     overhaul_career_saveSystem.saveCurrent()
     guihooks.trigger("loans:completed", { id = completedId, orgName = completedOrg })
     fireLoanPhoneNotification("loans.paidOff", "success", "Loan Paid Off",
@@ -704,6 +716,7 @@ local function settleBusinessLoans(businessAccountId, availableAmount)
         table.remove(activeLoans, i)
         result.paidOffLoans = result.paidOffLoans + 1
         overhaul_career_economy_credit.recordLoanCompleted()
+        recordPayoff({name = loan.orgName or loan.orgId, receipt = loan.id})
         guihooks.trigger("loans:completed", { id = loan.id, orgName = loan.orgName or loan.orgId })
       else
         loan.businessAccountId = nil

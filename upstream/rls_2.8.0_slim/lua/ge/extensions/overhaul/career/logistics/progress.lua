@@ -1,11 +1,21 @@
+local deliveryText = require("overhaul/lib/logistics/resultTranslations")
+local _tr = deliveryText.text
+local core_locales = {contextTranslate = deliveryText.context}
 -- This Source Code Form is subject to the terms of the bCDDL, v. 1.1.
 -- If a copy of the bCDDL was not distributed with this
 -- file, You can obtain one at http://beamng.com/bCDDL-1.1.txt
+
+-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul
+-- RLS modifications: Copyright (C) RLS Modding
 -- Fork of stock lua/ge/extensions/career/modules/delivery/progress.lua (BeamNG 0.40).
 -- Owns delivery progress and drop-off settlement. Reward helpers live in progress/rewards.lua.
 -- Read dependency binding, progress tracking, drop-off validation, then settlement phases:
 -- summarize rewards, settle escrow, pay, present the result, and complete follow-ups.
 -- A refused payment retains the settlement; post-payment failures are isolated by phase.
+
+local recordDelivery = require("overhaul/lib/progression/logbookFeed").register("overhaul.deliveryCompleted", {
+  title = "Delivery completed", label = "Logistics", icon = "deliveryTruck"
+}, "career/logistics/progress.lua")
 
 local M = {}
 
@@ -346,7 +356,7 @@ requestDropOffWeightUpdate = function(settling)
   settling.weightUpdateGeneration = (settling.weightUpdateGeneration or 0) + 1
   local generation = settling.weightUpdateGeneration
   deliveryServices.general.requestUpdateContainerWeights()
-  deliveryServices.general.updateContainerWeights(function(data)
+  deliveryServices.general.updateContainerWeights(function(data, release)
     if confirmedDropOffData ~= settling or settling.weightUpdateGeneration ~= generation
         or settling.weightUpdateComplete or settling.payoutComplete then return end
     data = data or {}
@@ -361,17 +371,11 @@ requestDropOffWeightUpdate = function(settling)
         core_jobsystem.create(function(job)
           job.sleep(maxDelay + 0.5)
           if dropOffSettlementGeneration ~= settling.generation then return end
-          for vehId in pairs(data) do
-            local veh = scenetree.findObjectById(vehId)
-            if veh then core_vehicleBridge.executeAction(veh, 'setFreeze', false) end
-          end
+          release()
         end)
       end
     else
-      for vehId in pairs(data) do
-        local veh = scenetree.findObjectById(vehId)
-        if veh then core_vehicleBridge.executeAction(veh, 'setFreeze', false) end
-      end
+      release()
     end
     M.confirmDropOffCheckComplete()
   end)
@@ -1386,6 +1390,10 @@ local function confirmDropOffCheckCompleteUnsafe()
     (employment.isOnShift())
     or (employment.isAssignmentPaused())
   ) or false
+  if not onCompanyShift and not settlement.contractRewardsHeld then
+    recordDelivery({title = settlement.contractJustCompleted and "Broker load completed" or nil,
+      detail = table.concat(summary.itemNames, ", "), money = settlement.paidRewards.money})
+  end
   local skipRewardPopup = presentDropOffRewards(summary.rewardParcels, settlement, paymentDetails, onCompanyShift)
   completeDropOffSettlement(settling, employment, onCompanyShift, skipRewardPopup)
 end

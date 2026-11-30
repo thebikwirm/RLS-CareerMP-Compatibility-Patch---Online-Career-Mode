@@ -1,10 +1,17 @@
 -- This Source Code Form is subject to the terms of the bCDDL, v. 1.1.
 -- If a copy of the bCDDL was not distributed with this
 -- file, You can obtain one at http://beamng.com/bCDDL-1.1.txt
+
+-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul
+-- RLS modifications: Copyright (C) RLS Modding
 -- Fork of stock lua/ge/extensions/career/modules/vehicleShopping.lua (BeamNG 0.40).
 
 -- Owns shopping state and save snapshots; parts own validation, catalog, stock, UI, spawn and purchase.
 -- Read config and state, shared helpers, service construction, update and lifecycle, then the public API.
+local recordDiscovery = require("overhaul/lib/progression/logbookFeed").register("overhaul.dealerDiscovered", {
+  title = "Dealership discovered", label = "Discovery", icon = "mapPoint"
+}, "career/market/vehicleShopping.lua")
+
 local M = {}
 local cardProjection = require("overhaul/career/market/vehicleShopping/projection")
 local levelData = require("overhaul/lib/world/levelData")
@@ -499,6 +506,8 @@ helpers.discoverDealer = function(dealershipId)
   local mapDiscoveries = helpers.getDiscoveredDealersForMap()
   if mapDiscoveries[dealershipId] then return false end
   mapDiscoveries[dealershipId] = true
+  recordDiscovery({name = dealership.name or dealershipId,
+    receipt = tostring(getCurrentLevelIdentifier()) .. ":" .. tostring(dealershipId)})
   -- Save discovery immediately because a later purchase or autosave may never occur.
   overhaul_career_saveSystem.saveCurrent()
   ui_message(string.format("%s is now available in the vehicle-shopping computer.",
@@ -571,12 +580,18 @@ helpers.buildSnapshot = function()
   return snapshotByShopId
 end
 
+-- Live cards get today's buy-market values, the same as the full shop list and the purchase screen.
+helpers.sanitizeShopCardForUi = function(vehicleInfo)
+  helpers.applyPurchaseAdjustedMarketValue(vehicleInfo)
+  return helpers.sanitizeVehicleForUi(vehicleInfo)
+end
+
 helpers.commitDelta = function(newSnapshotByShopId, justExpiredShopIds)
   justExpiredShopIds = justExpiredShopIds or {}
   local added, removed, sold, updated = {}, {}, {}, {}
   for shopId, vehicleInfo in pairs(newSnapshotByShopId) do
     if not state.lastSnapshotByShopId[shopId] then
-      table.insert(added, helpers.sanitizeVehicleForUi(vehicleInfo))
+      table.insert(added, helpers.sanitizeShopCardForUi(vehicleInfo))
     end
   end
   for shopId, vehicleInfo in pairs(newSnapshotByShopId) do
@@ -588,7 +603,7 @@ helpers.commitDelta = function(newSnapshotByShopId, justExpiredShopIds)
       local currentSoldViewCount = (vehicleInfo.soldViewCounter or 0)
 
       if justExpiredShopIds[shopId] or (isMarkedSold and not wasMarkedSold) or (currentSoldViewCount > previousSoldViewCount) then
-        local soldVehicleForUi = helpers.sanitizeVehicleForUi(vehicleInfo)
+        local soldVehicleForUi = helpers.sanitizeShopCardForUi(vehicleInfo)
         soldVehicleForUi.__sold = true
         table.insert(updated, soldVehicleForUi)
       end
@@ -599,7 +614,7 @@ helpers.commitDelta = function(newSnapshotByShopId, justExpiredShopIds)
       if state.pendingSoldShopIds[shopId] then
         local previousVehicleInfo = state.lastSnapshotByShopId[shopId]
         if previousVehicleInfo then
-          local soldVehicleForUi = helpers.sanitizeVehicleForUi(previousVehicleInfo)
+          local soldVehicleForUi = helpers.sanitizeShopCardForUi(previousVehicleInfo)
           soldVehicleForUi.shopId = shopId
           soldVehicleForUi.__sold = true
           table.insert(sold, soldVehicleForUi)
@@ -1156,6 +1171,8 @@ end
 -- Public API: catalog and stock ------------------------------------------------------------------
 M.addVehicleToDealerCache = parts.catalog.addVehicleToDealerCache
 M.choosePrecomputedFilter = parts.catalog.choosePrecomputedFilter
+M.doesVehiclePassFilter = parts.catalog.doesVehiclePassFilter
+M.previewSellerStock = parts.catalog.previewSellerStock
 M.addModelBlacklistToLookup = parts.validation.addModelBlacklistToLookup
 M.pruneBlacklistedSellerStock = parts.validation.pruneBlacklistedSellerStock
 M.isRichsStreetVehicle = parts.validation.isRichsStreetVehicle
@@ -1252,6 +1269,7 @@ M.clearPendingRacingTeamFleetPurchases = parts.fleet.clearPendingRacingTeamFleet
 local function openFleetShopping()
   state.currentSeller, state.originComputerId, state.selectedSellerId = nil, nil, nil
   state.shoppingScreenTag, state.buyingAvailable, state.marketplaceAvailable = "buying", true, false
+  state.buyingUnavailableReason = nil
   parts.ui.sendShoppingDataToUI()
 end
 

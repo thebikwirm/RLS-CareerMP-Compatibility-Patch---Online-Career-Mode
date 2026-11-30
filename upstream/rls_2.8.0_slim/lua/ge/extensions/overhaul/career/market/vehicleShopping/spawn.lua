@@ -1,3 +1,10 @@
+-- This Source Code Form is subject to the terms of the bCDDL, v. 1.1.
+-- If a copy of the bCDDL was not distributed with this
+-- file, You can obtain one at http://beamng.com/bCDDL-1.1.txt
+
+-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul
+-- RLS modifications: Copyright (C) RLS Modding
+
 -- Personal purchases, reward grants and temporary vehicle spawning for one shopping instance.
 -- Read listing placement and freight pickup, purchase settlement, fleet spawn, then reward grants.
 local M = {}
@@ -298,8 +305,9 @@ function M.new(inputs)
     local record = attempt.financeRecord
     if record and record.finance then
       record.finance.vehicleId = tostring(inventoryId)
-      record.finance = require("overhaul/lib/finance/metadata").capture({finance = record.finance},
-        record.time, record.attributeChange and record.attributeChange.money or 0)
+      local metadata = require("overhaul/lib/finance/metadata")
+      metadata.updateReceipt(record, metadata.capture({finance = record.finance},
+        record.time, record.attributeChange and record.attributeChange.money or 0))
       guihooks.trigger("OverhaulFinancialHistoryChanged")
     end
     attempt.saveHold.release()
@@ -333,6 +341,7 @@ function M.new(inputs)
         if inventoryVehicle then
           inventoryVehicle.location = "freightPickup:" .. tostring(state.spawnFollowUpActions.dealershipId or "online")
           inventoryVehicle.niceLocation = "Freight Pickup"
+          inventoryVehicle.lastKnownLevel = getCurrentLevelIdentifier()
           inventoryVehicle.freightHomeGarageId = state.spawnFollowUpActions.targetGarageId
         end
         local freightVehicle = getObjectByID(vehId)

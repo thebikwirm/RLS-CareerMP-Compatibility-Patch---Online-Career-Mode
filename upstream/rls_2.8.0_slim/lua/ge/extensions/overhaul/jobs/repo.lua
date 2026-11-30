@@ -1,5 +1,16 @@
+-- This Source Code Form is subject to the terms of the bCDDL, v. 1.1.
+-- If a copy of the bCDDL was not distributed with this
+-- file, You can obtain one at http://beamng.com/bCDDL-1.1.txt
+
+-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul
+-- RLS modifications: Copyright (C) RLS Modding
+
 -- Owns repo job state, target vehicles, pickup, delivery and completion.
 -- Read helpers and generation parts first, then ordered update phases, lifecycle and public actions.
+local recordJob = require("overhaul/lib/progression/logbookFeed").register("overhaul.repoCompleted", {
+  title = "Repossession completed", label = "Jobs", icon = "carCoins"
+}, "jobs/repo.lua")
+
 local M = {}
 local statePush = require('overhaul/lib/ui/statePush')
 
@@ -602,7 +613,8 @@ local function awardCompletionReward(self, reward, rewardText, paidMoney, comple
         allowNetDebit = true,
       }, "activity:repo", {vehicleRole = "player"}))
       -- A refused reward never blocked the drop-off; keep that boundary without retry.
-      if accepted ~= true then log("W", "repo", "Repo payout refused: " .. tostring(problem)) end
+      if accepted ~= true then log("W", "repo", "Repo payout refused: " .. tostring(problem))
+      else recordJob({name = vehicleName, money = paidMoney}) end
     end
   end
   return rewardText, paidMoney

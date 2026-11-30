@@ -1,5 +1,9 @@
 -- Ambulance calls, patient transport, driving quality and paramedic rewards.
 -- Read admission and config, state, call phases, update, lifecycle and public hooks.
+local recordCall = require("overhaul/lib/progression/logbookFeed").register("overhaul.ambulanceCallCompleted", {
+  title = "Ambulance call completed", label = "Jobs", icon = "checkmark"
+}, "jobs/ambulance.lua")
+
 local M = {}
 local shared = {}
 M.dependencies = {'overhaul_vehicles_passengerOccupants'}
@@ -586,6 +590,8 @@ local function settlePatientCall(escrowRoleplay, escrowKeep, timeBonus, penalty,
     if paid ~= true then
       -- Preserve completion on refusal; replaying drop-off would repeat the wage deposit too.
       log("W", "ambulance", "Call payout refused: " .. tostring(problem))
+    elseif not escrowRoleplay then
+      recordCall({detail = currentFare.destination and currentFare.destination.name or "Patient delivered", money = rewardData.money.amount})
     end
   end
 

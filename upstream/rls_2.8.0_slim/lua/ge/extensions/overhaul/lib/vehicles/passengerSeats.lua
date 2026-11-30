@@ -1,3 +1,7 @@
+-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul ; additional permission: licenses/RLS-BeamNG-Permission.txt
+-- Copyright (C) RLS Modding
+-- SPDX-License-Identifier: AGPL-3.0-only
+
 -- Passenger-service seating uses the resolved occupant layout, not model names.
 local M = {}
 M.rearRowSeparationMeters = 0.35
@@ -57,6 +61,16 @@ function M.candidates(vehicleId)
     return a.seatId < b.seatId
   end)
   return candidates
+end
+
+-- The driver's seat as the seat system reports it, once the vehicle's occupant part is installed there.
+-- Without that part (older or modded layouts) there is no body to draw, so nothing is returned.
+function M.driverSeat(vehicleId)
+  local api = rawget(_G, 'gameplay_seatOccupants')
+  if not (vehicleId and api and api.getSeats) then return end
+  for _, seat in ipairs(api.getSeats(vehicleId)) do
+    if seat.isDriver and seat.partPath then return seat end
+  end
 end
 
 function M.board(vehicleId, preferredSeatId)

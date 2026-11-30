@@ -1,5 +1,16 @@
+-- This Source Code Form is subject to the terms of the bCDDL, v. 1.1.
+-- If a copy of the bCDDL was not distributed with this
+-- file, You can obtain one at http://beamng.com/bCDDL-1.1.txt
+
+-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul
+-- RLS modifications: Copyright (C) RLS Modding
+
 -- Owns module activation, retries and map travel for one career session.
 -- Read config, health and starting choices, then module lifecycle, travel, activation and the per-career API.
+local recordArrival = require("overhaul/lib/progression/logbookFeed").register("overhaul.mapArrived", {
+  title = "Arrived on a new map", label = "Travel", icon = "mapPoint"
+}, "career/start/transitions.lua")
+
 local M = {}
 
 -- Requires ----------------------------------------------------------------------------------------
@@ -192,6 +203,8 @@ local function newActivationSettings(context)
     session.organizationInteraction = careerData.organizationInteraction or {}
     restoreHardcoreMode(savePath)
     context.publish("tutorialEnabled", false)
+    -- A test drive may have disabled autosave before the previous career ended.
+    context.module.setAutosaveEnabled(true)
     log("I", "", "Tutorial for career disabled.")
   end
 
@@ -395,6 +408,8 @@ local function newTravelLifecycle(context, session)
     closeCareerLoadingScreens()
     context.finishLoadingIntro({ setCamera = true })
     if completedSwitch then
+      local map = require("overhaul/lib/world/levelData").getMap(completedSwitch.completedLevel)
+      recordArrival({name = map and map.label or completedSwitch.completedLevel})
       local hookOk, hookError = xpcall(function()
         extensions.hook("onOverhaulMapTravelCompleted", deepcopy(completedSwitch))
       end, debug.traceback)
@@ -672,9 +687,14 @@ local function newTravelHooks(context, session, start, toggleCareerModules, acti
   -- Stops the career: its modules unload, its pending choices clear, and the HUD tasklist hides.
   local function deactivateCareer(saveCareer)
     if not session.active then return end
+    -- Persistent vehicle services release Career effects before their ownership
+    -- records and modules are retired, including a same-level return to freeroam.
+    extensions.hook('onOverhaulBeforeCareerDeactivate')
     context.publish("onUpdate", nil)
-    -- a pending activation navigation can no longer belong to an in-progress load
-    session.playNavigationPending = false
+    -- A stopped career retires its handoff recovery and welcome splash.
+    session.loadingSplashToken = nil
+    if session.loadingIntroToken then log("I", "career", "play handoff recovery retired: career stopped") end
+    session.loadingIntroToken = nil
     session.active = false
     lifecycle.advance("career", "stopped")
     session.loadingIntroStarted = false
@@ -752,6 +772,7 @@ local function newTravelHooks(context, session, start, toggleCareerModules, acti
     session.lastLevelSwitchResult = {phase = "inProgress"}
     travel.begin(currentLevel, nextLevel)
 
+    extensions.hook("onOverhaulPrepareCareerLevelSwitch", currentLevel, nextLevel)
     extensions.hook("onOverhaulBeforeCareerLevelSwitch", currentLevel, nextLevel)
     travel.startLevelSwitchSaveWatchdog(session.levelSwitchSequence)
     -- Leaving the map requires a checkpoint even when periodic autosaves are disabled.

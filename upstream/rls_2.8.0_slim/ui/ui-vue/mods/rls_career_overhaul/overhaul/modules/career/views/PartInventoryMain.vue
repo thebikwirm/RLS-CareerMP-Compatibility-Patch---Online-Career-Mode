@@ -17,6 +17,7 @@ import { $translate } from "@/services/translation"
 import { useRoute } from "vue-router"
 import { activateRouteTargetScope } from "@/services/scopedNav/api"
 import { useRouteReady } from "@/services/routeReadiness"
+import { lua } from "@/bridge"
 import { usePartInventoryStore } from "../stores/partInventoryStore"
 
 import ComputerWrapper from "./ComputerWrapper.vue"
@@ -27,6 +28,8 @@ import { openHouseMessage } from "../components/house/index.js"
 const wrapper = ref()
 
 const partInventoryStore = usePartInventoryStore()
+// Pinia retains state after $dispose; a new visit must wait for fresh data.
+partInventoryStore.partInventoryData = {}
 
 const route = useRoute()
 
@@ -45,12 +48,19 @@ const updateCareerStatus = () => {
   wrapper.value.statusUpdate()
 }
 
-// Inventory data arrives from Lua via the `partInventoryData` guihook, but that
-// only happens after Lua's `onRouteMount` runs, which itself only fires once we
-// ack the rendered shell with `routeMounted`. Gating the ack on the data would
-// deadlock (no ack -> no onRouteMount -> no data -> no ack), so `waitUntilReady`
-// only waits for the rendered shell and scope activation waits for the data.
+// Acknowledge the shell without waiting for data. Request the inventory only
+// after the finalized route has had a paint opportunity: rAF callbacks run
+// before paint, so one callback alone can start expensive Lua work too early.
 const isInventoryReady = computed(() => !!partInventoryStore.partInventoryData?.partList)
+let disposed = false
+
+async function requestInventoryAfterPaint() {
+  await nextTick()
+  if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+    await new Promise(resolve => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)))
+  }
+  if (!disposed) lua.overhaul_career_parts_partInventory.requestUIData()
+}
 
 // Set once the current transition has been finalized (ack succeeded). Scope
 // activation may only run after this point.
@@ -86,9 +96,10 @@ useRouteReady({
     }
   },
   onReady() {
-    // The transition finalized (ack succeeded and `onRouteMount` will run);
-    // data may already be present on fast re-entry, so try activating now.
+    // The transition finalized; paint the waiting shell before asking Lua to
+    // refresh vehicle conditions and build the parts payload.
     acknowledged = true
+    requestInventoryAfterPaint()
     activateInventoryScopeWhenReady()
   },
 })
@@ -98,6 +109,7 @@ watch(isInventoryReady, ready => {
 })
 
 const kill = () => {
+  disposed = true
   partInventoryStore.partInventoryClosed()
   partInventoryStore.$dispose()
 }

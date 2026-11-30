@@ -1,9 +1,16 @@
 -- This Source Code Form is subject to the terms of the bCDDL, v. 1.1.
 -- If a copy of the bCDDL was not distributed with this
 -- file, You can obtain one at http://beamng.com/bCDDL-1.1.txt
+
+-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul
+-- RLS modifications: Copyright (C) RLS Modding
 -- Fork of stock lua/ge/extensions/career/modules/reputation.lua (BeamNG 0.40).
 -- Reputation per organization: events, levels and labels, with the Overhaul value rules plugged in.
 -- Keeps the stock layout on purpose so it still diffs against stock.
+
+local recordTier = require("overhaul/lib/progression/logbookFeed").register("overhaul.reputationTierChanged", {
+  title = "Reputation tier changed", label = "Organizations", icon = "peopleOutline"
+}, "career/progression/reputation.lua")
 
 local M = {}
 
@@ -239,6 +246,19 @@ local function getMaximumValue(organization) -- RLS: optional per-organization m
   local orgMaximum = rules.orgMaximum(organization) -- RLS
   if orgMaximum ~= nil then return orgMaximum end -- RLS
   return maximumValue
+end
+
+-- Only committed attribute mutations create journal entries. UI reads and profile/map
+-- reconciliation may refresh a cached tier, but must never invent a new achievement.
+function M.onOverhaulOrganizationReputationChanged(orgId, before, after)
+  local organization = overhaul_world_organizations.getOrganization(orgId)
+  if not organization then return end
+  local previous = calcLevelFromReputationValue(before, organization)
+  local current = calcLevelFromReputationValue(after, organization)
+  if previous == current then return end
+  local tier = (organization.reputationLevels or {})[current + 2]
+  recordTier({detail = (organization.name or organization.id) .. " / " .. tostring(previous) .. " to " .. tostring(current)
+    .. (tier and tier.label and (" / " .. core_locales.translateWithOrWithoutContext(tier.label)) or "")})
 end
 
 M.onOverhaulHardcoreModeChanged = rules.setHardcore -- RLS

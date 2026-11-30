@@ -248,6 +248,14 @@ local function validateOwner(data)
   if not FS:fileExists("/lua/ge/extensions/" .. path .. ".lua") then return nil, "owner module file not found" end
   if data.unload ~= nil and type(data.unload) ~= "boolean" then return nil, "unload must be boolean" end
   if data.demandLoad ~= nil and type(data.demandLoad) ~= "boolean" then return nil, "demandLoad must be boolean" end
+  if data.integration ~= nil then
+    local integration = data.integration
+    if type(integration) ~= "table" or type(integration.global) ~= "string"
+      or not integration.global:match("^[%a_][%w_]*$") or type(integration.readyHook) ~= "string"
+      or not integration.readyHook:match("^on[%w_]+$") or type(data.scopes) ~= "table" or #data.scopes ~= 0 then
+      return nil, "integration needs a global, readyHook and no eager scopes"
+    end
+  end
   if data.saveFiles ~= nil then
     if not data.demandLoad or not platformManifests.isStringList(data.saveFiles) then return nil, "saveFiles need demandLoad" end
     for _, file in ipairs(data.saveFiles) do
@@ -284,6 +292,7 @@ local function validateOwner(data)
   end
   if data.policyOnly ~= nil and type(data.policyOnly) ~= "boolean" then return nil, "invalid policyOnly" end
   return {id = data.id, order = data.order, module = path, scopes = scopes, unload = data.unload,
+    integration = data.integration,
     demandLoad = data.demandLoad, saveFiles = data.saveFiles, capability = data.capability,
     triggerFacilityTypes = data.triggerFacilityTypes,
     demandRoutes = data.demandRoutes,

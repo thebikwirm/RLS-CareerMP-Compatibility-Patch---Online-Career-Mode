@@ -1,3 +1,7 @@
+<!-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul ; additional permission: licenses/RLS-BeamNG-Permission.txt
+     Copyright (C) RLS Modding
+     SPDX-License-Identifier: AGPL-3.0-only -->
+
 <!--
   Phone Tuning Shop (view). Map:
   - Owns: the view state (tabs, Jobs sub-tab, modals), the Lua/event lifecycle, the job completion status cache, and
@@ -16,10 +20,7 @@
       <div class="loading-spinner"></div>
       <span>Loading...</span>
     </div>
-    <div v-else-if="!hasBusiness" class="error-state">
-      <div class="error-icon">🔧</div>
-      <span>{{ skillLockedMessage }}</span>
-    </div>
+    <PhoneAppNotice v-else-if="!hasBusiness" title="Tuning Shop is locked" :message="skillLockedMessage" />
     <template v-else>
       <div class="tab-content" v-bng-ui-nav-scroll>
         <transition name="tab-fade" mode="out-in">
@@ -189,7 +190,7 @@
     <!-- Assign Job Modal -->
     <Teleport to="body">
       <transition name="modal-fade">
-        <div v-if="showAssignModal" class="modal-overlay" @click.self.stop="closeAssignModal" @mousedown.self.stop="closeAssignModal">
+        <div v-if="showAssignModal" class="modal-overlay" data-phone-surface @click.self.stop="closeAssignModal" @mousedown.self.stop="closeAssignModal">
           <div class="modal-content assign-modal" v-bng-scoped-nav="modalScopes.assign" v-bc-modal-focus v-bng-on-ui-nav:back="closeTopLayer">
             <div class="modal-header">
               <h3>{{ assignModalTitle }}</h3>
@@ -229,7 +230,7 @@
     <!-- Abandon Confirmation Modal -->
     <Teleport to="body">
       <transition name="modal-fade">
-        <div v-if="showAbandonModal" class="modal-overlay" @click.self.stop="cancelAbandon" @mousedown.self.stop="cancelAbandon">
+        <div v-if="showAbandonModal" class="modal-overlay" data-phone-surface @click.self.stop="cancelAbandon" @mousedown.self.stop="cancelAbandon">
           <div class="modal-content" v-bng-scoped-nav="modalScopes.abandon" v-bc-modal-focus v-bng-on-ui-nav:back="closeTopLayer">
             <h2>Abandon Job</h2>
             <p>Are you sure? Penalty: <span class="penalty-text">${{ penaltyCost.toLocaleString() }}</span></p>
@@ -262,7 +263,8 @@ import { useBusinessTechsStore } from "../../stores/businessComputer/businessTec
 import { useBridge, lua } from "@/bridge"
 import { safeLua } from "../../utils/safeLua.js"
 import { formatCurrency, formatPhase } from "../../utils/businessUtils"
-import { DEFAULT_SKILL_LOCKED_MESSAGE } from "../../utils/phoneAppRegistry"
+import { getAppLockedMessage } from "../../utils/phoneAppRegistry"
+import PhoneAppNotice from "../../components/phone/PhoneAppNotice.vue"
 import { buildHistoryPoints, periodChangeOf, chartPathsOf } from "../phoneTuningShop/finances"
 
 usePhoneAppFocus()
@@ -280,7 +282,7 @@ const jobsStore = useBusinessJobsStore()
 const sessionStore = useBusinessSessionStore()
 const techsStore = useBusinessTechsStore()
 const { events } = useBridge()
-const skillLockedMessage = DEFAULT_SKILL_LOCKED_MESSAGE
+const skillLockedMessage = computed(() => getAppLockedMessage("tuning-shop"))
 
 const loading = ref(true)
 const hasBusiness = ref(false)
@@ -594,7 +596,7 @@ onUnmounted(() => {
   overflow: hidden;
 }
 
-.loading-state, .error-state {
+.loading-state {
   flex: 1;
   display: flex;
   flex-direction: column;
@@ -616,8 +618,6 @@ onUnmounted(() => {
 }
 
 @keyframes spin { to { transform: rotate(360deg); } }
-
-.error-icon { font-size: 2.5em; opacity: 0.5; }
 
 .tab-content {
   flex: 1;

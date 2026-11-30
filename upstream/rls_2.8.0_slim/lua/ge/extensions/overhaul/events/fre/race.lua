@@ -1,5 +1,9 @@
 -- Applies finished freeroam races to sponsor upkeep and contract progress, and prices the reward modifiers.
 -- Other event files ask for reward multipliers; the race session reports results through onFreeroamRaceCompleted.
+local recordRace = require("overhaul/lib/progression/logbookFeed").register("overhaul.raceCompleted", {
+  title = "Event completed", label = "Events", icon = "flag"
+}, "events/fre/race.lua")
+
 local M = {}
 
 local freConfig = require("overhaul/events/freConfig")
@@ -312,6 +316,15 @@ end
 
 function M.onFreeroamRaceCompleted(payload)
   if type(payload) ~= "table" then return end
+  local metrics = type(payload.resultMetrics) == "table" and payload.resultMetrics or {}
+  local result = metrics.placement and ("Place " .. tostring(metrics.placement))
+    or (payload.invalidLap and "Invalid result")
+    or (payload.finishTime and string.format("%.2f s", payload.finishTime)) or "Finished"
+  if not payload.skipHistory then recordRace({name = payload.raceLabel or payload.raceName or "Event",
+    facts = {{label = "Event", value = payload.raceLabel or payload.raceName},
+      {label = "Result", value = result},
+      {label = "Prize account", value = payload.businessReward and "Business" or "Personal"}},
+    money = payload.historyPrize, receipt = payload.resultId}) end
   local state = overhaul_events_fre_state.getState()
   local now = tonumber(state.simTime) or 0
   local outcome = buildRaceOutcome(payload)

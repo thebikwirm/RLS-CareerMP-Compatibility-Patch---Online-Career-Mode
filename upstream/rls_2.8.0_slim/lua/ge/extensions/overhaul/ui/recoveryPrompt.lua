@@ -1,6 +1,9 @@
 -- This Source Code Form is subject to the terms of the bCDDL, v. 1.1.
 -- If a copy of the bCDDL was not distributed with this
 -- file, You can obtain one at http://beamng.com/bCDDL-1.1.txt
+
+-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul
+-- RLS modifications: Copyright (C) RLS Modding
 -- Fork of stock lua/ge/extensions/core/recoveryPrompt.lua (BeamNG 0.40).
 
 -- Recovery, towing and quick travel while Overhaul owns the game's reset key.
@@ -148,7 +151,8 @@ local function buildFeatureOptions(reservedIds)
   local options = {}
   local entries, rejected = scanFeatureOptions()
   for _, entry in ipairs(entries) do
-    if reservedIds[entry.id] then
+    -- A row this registry installed earlier is not a collision with a built-in.
+    if reservedIds[entry.id] and reservedIds[entry.id] ~= featureOptionRows[entry.id] then
       catalog.warn(FEATURE_OPTIONS_LOG_TAG, "Recovery id is reserved: " .. entry.id)
     elseif not entry.requiresLevel or getCurrentLevelIdentifier() then
       options[entry.id] = buttonOption(entry)
@@ -573,7 +577,14 @@ local function buildResetVehicleOption()
     label = _tr("ui.common.resetVehicle"),
     includeConditions = {},
     enableConditions = {},
-    atFadeFunction = function() be:resetVehicle(0) end,
+    atFadeFunction = function()
+      if settings.getValue("enableSmartRecovery", true) and spawn and type(spawn.safeReset) == "function" then
+        local vehicle = getPlayerVehicle(0)
+        if vehicle then spawn.safeReset(vehicle) else be:resetVehicle(0) end
+      else
+        be:resetVehicle(0)
+      end
+    end,
     order = 20,
     active = false,
     enabled = true,

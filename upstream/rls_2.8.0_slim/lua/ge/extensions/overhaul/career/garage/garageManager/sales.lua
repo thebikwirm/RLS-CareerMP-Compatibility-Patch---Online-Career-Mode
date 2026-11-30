@@ -1,5 +1,9 @@
 -- Garage sales, grants and listings; state comes from garageManager; siblings use the instance parts table.
 -- Read sell eligibility and settlement, moving/reclaiming grants, listing actions, then exports.
+local recordSale = require("overhaul/lib/progression/logbookFeed").register("overhaul.propertySold", {
+  title = "Property sold", label = "Property", icon = "garage01"
+}, "career/garage/garageManager/sales.lua")
+
 local sales = {}
 
 function sales.new(inputs)
@@ -13,12 +17,13 @@ function sales.new(inputs)
     if not garageId then return false end
     local garage = overhaul_world_facilities.getFacility("garage", garageId)
     if not garage then return false end
+    if not inputs.state.purchasedGarages[garageId] or inputs.parts.ownership.isGarageForSale(garageId) then return {false, 0} end
     -- Granted / unpaid ownership cannot be sold for money.
     if inputs.parts.ownership.isGrantedGarageOwnership(garageId) then return {false, 0} end
-    local space = inputs.parts.capacity.isGarageSpace(garageId)
+    local freeSlots = inputs.parts.capacity.getFreeSlots()
     local capacity = math.ceil(garage.capacity / (inputs.parts.ownership.isHardcoreMode() and 2 or 1))
     local vehicleCount = inputs.parts.capacity.getGarageOccupancy(garageId)
-    return {space and space[2] == capacity and vehicleCount == 0, vehicleCount}
+    return {freeSlots >= capacity and vehicleCount == 0, vehicleCount}
   end
 
   local function canSellGarage(computerId)
@@ -37,10 +42,10 @@ function sales.new(inputs)
     local garage = overhaul_world_facilities.getFacility("garage", garageId)
     if not garage then return {false, 0, "missing"} end
 
-    local space = inputs.parts.capacity.isGarageSpace(garageId)
+    local freeSlots = inputs.parts.capacity.getFreeSlots()
     local capacity = math.ceil((garage.capacity or 0) / (inputs.parts.ownership.isHardcoreMode() and 2 or 1))
     local vehicleCount = inputs.parts.capacity.getGarageOccupancy(garageId)
-    if not space or space[2] ~= capacity or vehicleCount > 0 then return {false, vehicleCount, "vehicles"} end
+    if freeSlots < capacity or vehicleCount > 0 then return {false, vehicleCount, "vehicles"} end
     return {true, 0, nil}
   end
 
@@ -176,6 +181,8 @@ function sales.new(inputs)
 
     local soldMessage = "Sold " .. (garage.name or tostring(garageId))
     overhaul_career_economy_payment.reward({ money = { amount = payoutAmount } }, require("overhaul/lib/finance/metadata").tag({ label = soldMessage }, "sale", {locationId = garage.id, locationName = garage.name, vehicleRelated = false}), true)
+    recordSale({name = garage.name or tostring(garageId), money = payoutAmount,
+      detail = (garage.name or tostring(garageId)) .. " / Net proceeds after mortgage"})
     overhaul_career_garage_property_propertyOwners.registerOwnerFromSale(garageId, finalPrice, buyerPersonality)
     overhaul_career_garage_property_realEstateNegotiation.removePropertyListing(garageId)
     overhaul_career_saveSystem.saveCurrent()

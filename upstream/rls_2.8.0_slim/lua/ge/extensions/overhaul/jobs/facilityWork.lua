@@ -1,5 +1,9 @@
 -- Facility loading batches, forklift work, truck arrivals and shift rewards.
 -- Read config, session state, parts, batch operations, truck updates, public actions and hooks.
+local recordShift = require("overhaul/lib/progression/logbookFeed").register("overhaul.facilityShiftCompleted", {
+  title = "Facility shift completed", label = "Employment", icon = "wrench"
+}, "jobs/facilityWork.lua")
+
 local M = {}
 M.dependencies = {'overhaul_phone_phone', 'overhaul_events_utils'}
 
@@ -758,7 +762,8 @@ local function settleShiftPay(opts)
       fullReward = true,
     }, "activity:facilityWork", {locationId = selectedFacilityId, locationName = selectedFacilityId and facilityConfigs[selectedFacilityId] and facilityConfigs[selectedFacilityId].name, vehicleRelated = false}))
     -- A refused legacy reward still ended the shift; retain that boundary without retry.
-    if accepted ~= true then log("W", "facilityWork", "Shift payout refused: " .. tostring(problem)) end
+    if accepted ~= true then log("W", "facilityWork", "Shift payout refused: " .. tostring(problem))
+    else recordShift({detail = tostring(sessionMaterialsMoved) .. " materials moved", money = displayPay}) end
     if not opts.levelExit then
       overhaul_career_saveSystem.saveCurrent()
     end

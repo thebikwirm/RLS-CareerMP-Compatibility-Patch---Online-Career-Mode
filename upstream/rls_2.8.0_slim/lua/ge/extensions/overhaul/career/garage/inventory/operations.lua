@@ -2,9 +2,17 @@
 -- If a copy of the bCDDL was not distributed with this
 -- file, You can obtain one at http://beamng.com/bCDDL-1.1.txt
 
+-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul
+-- RLS modifications: Copyright (C) RLS Modding
+
 -- Inventory operations own sales, repairs, licence plates, permissions, records and garage moves.
 -- Read in order: queries, sales, access, recovery, licence plates, permissions, POIs, race records and storage.
 local operations = {}
+require("overhaul/lib/progression/logbookRegistry").registerType("overhaul.vehicleSold", function(data)
+  if type(data.name) ~= "string" or type(data.price) ~= "number" then return end
+  return {icon = "carCoins", title = "Vehicle sold: " .. data.name, label = "Vehicle sale", money = data.price,
+    text = string.format("Sold %s for $%.2f.", data.name, data.price)}
+end, "overhaul.inventory")
 
 function operations.new(inputs)
   local garageState = inputs.state
@@ -70,6 +78,10 @@ function operations.new(inputs)
       category = "sale", finance = {vehicleId = inventoryId, vehicleName = vehicle.niceName},
       tags={"vehicleSold","selling"}, label = {txt = "ui.career.inventory.log.soldVehicle", context = {vehicleName = vehicle.niceName or "ui.career.inventory.unnamedVehicle"}}}, true)
     helpers.removeVehicle(inventoryId)
+    local ok, reason = pcall(extensions.hook, "onOverhaulLogbookEvent", "overhaul.vehicleSold", {
+      name = vehicle.niceName or "Unnamed vehicle", price = salePrice,
+    })
+    if not ok and log then log("W", "inventory", tostring(reason)) end
     Engine.Audio.playOnce('AudioGui','event:>UI>Career>Buy_01')
     if vehicle.finalBuyingPrice and salePrice > vehicle.finalBuyingPrice then
       gameplay_achievement.unlockAchievement("FLIP_PROFIT")
@@ -438,14 +450,12 @@ function operations.new(inputs)
     local spaceInfo = overhaul_career_garage_garageManager.isGarageSpace(garage.id, inventoryId)
     if spaceInfo and spaceInfo[1] then
       vehicle.location = garage.id
+      vehicle.lastKnownLevel = getCurrentLevelIdentifier()
       vehicle.niceLocation = overhaul_career_garage_garageManager.garageIdToName(garage.id)
       return true
     end
-    if not helpers.hasFreeSlot() then
-      ui_message("This garage is full.", nil, "vehicleInventory")
-      return false
-    end
-    return M.moveVehicleToGarage(inventoryId)
+    ui_message("This garage is full.", nil, "vehicleInventory")
+    return false
   end
 
   local function storeVehicleAtClosestGarage(inventoryId)
@@ -459,12 +469,14 @@ function operations.new(inputs)
 
     local inGarage = helpers.getVehiclesInGarage(garage, true)[inventoryId]
     local alreadyAssigned = vehicle.location == garage.id
-    if not alreadyAssigned then
+    local hasSpace = overhaul_career_garage_garageManager.isGarageSpace(garage.id, inventoryId)[1]
+    if not alreadyAssigned or not hasSpace then
       if not assignVehicleToGarage(inventoryId, vehicle, garage, inGarage) then return false end
     elseif inventoryIdToVehId[inventoryId] and not inGarage then
       inputs.useVehicleRetrievalService(inventoryId, inputs.getLocalGarageRetrievalRoutePrice(), "Towed vehicle into storage")
     end
 
+    vehicle.lastKnownLevel = getCurrentLevelIdentifier()
     vehicle.worldPosition = nil
     if M.clearCarriedPlacement then M.clearCarriedPlacement(inventoryId) end
     helpers.removeVehicleObject(inventoryId)

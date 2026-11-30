@@ -1,6 +1,9 @@
 -- This Source Code Form is subject to the terms of the bCDDL, v. 1.1.
 -- If a copy of the bCDDL was not distributed with this
 -- file, You can obtain one at http://beamng.com/bCDDL-1.1.txt
+
+-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul
+-- RLS modifications: Copyright (C) RLS Modding
 -- Fork of stock lua/ge/extensions/career/modules/delivery/general.lua (BeamNG 0.40).
 
 -- Owns delivery-mode state, its clock, vehicle containers and the logistics save boundary.
@@ -32,6 +35,8 @@ local persistence = require('overhaul/career/logistics/general/persistence')
 local config = {
   abandonPenaltyFactor = 0.1,
   poiScanIntervalSec = 0.25,
+  idleRefreshIntervalSec = 5,
+  activeRefreshIntervalSec = 1,
   poiRefreshMaxTries = 90,
   staleSaveSeconds = 3600,
   timeScale = 1,
@@ -44,6 +49,9 @@ local runtime = {
   deliveryModeActive = false,
   lastInteractivePoiKey = nil,
   mostRecentCargoContainerData = {},
+  mostRecentCargoContainerVehicles = {},
+  nearbyScanGeneration = 0,
+  nearbyScanLifecycle = 0,
   updateWeightsScheduled = false,
   defaultWeightUpdateActive = false,
   poiCargoSnapshot = setmetatable({}, {__mode = "k"}),
@@ -69,7 +77,27 @@ local deliveryServices = {
 
 -- Delivery clock in sim seconds. It stops while paused and is only meaningful after a save loads.
 local gameClock = {seconds = 0, paused = false, ready = false}
-local poiRefresh = {framesLeft = nil, tries = 0, scanTimer = config.poiScanIntervalSec}
+local poiRefresh = {framesLeft = nil, tries = 0}
+-- Discovery has its own clock: changing its fallback must never change offer timing.
+local discovery = {dirty = false, poiDirty = false, elapsed = 0, poiElapsed = 0, eventElapsed = math.huge, inFlight = nil, nextExpiry = math.huge}
+local function resetDiscovery()
+  discovery.dirty, discovery.poiDirty = false, false
+  discovery.elapsed, discovery.poiElapsed, discovery.nextExpiry = 0, 0, math.huge
+  discovery.eventElapsed, discovery.inFlight = math.huge, nil
+  runtime.mostRecentCargoContainerData = {}
+  runtime.mostRecentCargoContainerVehicles = {}
+  runtime.nearbyScanGeneration = runtime.nearbyScanGeneration + 1
+  runtime.nearbyScanLifecycle = runtime.nearbyScanLifecycle + 1
+end
+local function invalidateDiscovery()
+  discovery.dirty, discovery.poiDirty = true, true
+end
+local function trackCargoExpiry(cargo)
+  local expires = cargo and tonumber(cargo.offerExpiresAt)
+  if expires and expires > gameClock.seconds then
+    discovery.nextExpiry = math.min(discovery.nextExpiry, expires)
+  end
+end
 -- completedMapId is the map whose setup finished, so its live freight may overwrite the saved database.
 -- Unlike loadedMapId it survives the level-switch hook, because the travel save still holds that map's state.
 local mapSetup = {loadedMapId = nil, completedMapId = nil, busy = false, mapHadProviders = false}
@@ -152,6 +180,7 @@ local function installParcelAccess()
     if cargo then cargo.logisticsBinding = nil; cargo.logisticsPending = nil end
     local result = change(id, location)
     if cargo then persistence.captureCargo(cargo) end
+    invalidateDiscovery()
     return result
   end
   local list = parcelManager.getAllCargoForFacilityUnexpiredUndelivered
@@ -181,6 +210,7 @@ local function refreshPoiCargoSnapshot()
   local snapshot = setmetatable({}, {__mode = "k"})
   deliveryServices.parcelManager.getAllCargoCustomFilter(function(cargo)
     snapshot[cargo] = true
+    trackCargoExpiry(cargo)
     return false
   end)
   runtime.poiCargoSnapshot = snapshot
@@ -188,9 +218,12 @@ end
 M.refreshPoiCargoSnapshot = refreshPoiCargoSnapshot
 M.onOverhaulCargoGenerated = function(cargo)
   runtime.poiCargoSnapshot[cargo] = true
+  trackCargoExpiry(cargo)
+  discovery.poiDirty = true
 end
 M.onOverhaulCargoRemoved = function(cargo)
   runtime.poiCargoSnapshot[cargo] = nil
+  discovery.poiDirty = true
 end
 
 -- World drop-offs are baked into gameplay_rawPois once. Pause unsticks them only
@@ -198,7 +231,7 @@ end
 -- Rebuild on the next updates so we do not cache an empty list from the first pass.
 local function requestDeliveryPoiRefresh(resetTries)
   poiRefresh.framesLeft = 2
-  poiRefresh.scanTimer = config.poiScanIntervalSec
+  discovery.poiDirty = true
   if resetTries then
     poiRefresh.tries = 0
   end
@@ -275,7 +308,36 @@ M.getNearbyVehicleCargoContainers = parts.containers.getNearbyVehicleCargoContai
 M.rememberCargoWeightVehicle = parts.containers.rememberCargoWeightVehicle
 M.rememberCurrentCargoWeightVehicles = parts.containers.rememberCurrentCargoWeightVehicles
 M.updateContainerWeights = parts.containers.updateContainerWeights
-M.onVehicleSpawned = function(vehId) parts.containers.clearNoCargoApiRetry(vehId) end
+-- Engine events include traffic. Only wake for a vehicle in the interaction footprint.
+local function relevantVehicle(vehId)
+  if vehId == nil then return true end
+  if be and be.getPlayerVehicleID and be:getPlayerVehicleID(0) == vehId then return true end
+  for _, container in ipairs(runtime.mostRecentCargoContainerData) do
+    if container.vehId == vehId then return true end
+  end
+  local veh = scenetree and scenetree.findObjectById(vehId)
+  local pos = core_camera and core_camera.getPosition and core_camera.getPosition()
+  return veh and pos and (veh:getPosition() - pos):squaredLength() <= 1600
+end
+local function onVehicleChanged(vehId)
+  if relevantVehicle(vehId) then invalidateDiscovery() end
+end
+M.onVehicleSpawned = function(vehId)
+  parts.containers.clearNoCargoApiRetry(vehId)
+  onVehicleChanged(vehId)
+end
+M.onVehicleSwitched = invalidateDiscovery
+M.onVehicleDestroyed = onVehicleChanged
+M.onVehicleResetted = M.onVehicleSpawned
+M.onCouplerAttached = function(id1, id2)
+  if relevantVehicle(id1) or relevantVehicle(id2) then invalidateDiscovery() end
+end
+M.onCouplerDetached = M.onCouplerAttached
+M.onBeamNGTrigger = function(data)
+  if type(data) == "table" and relevantVehicle(data.subjectID) then invalidateDiscovery() end
+end
+M.onOverhaulNearbyPoiSetChanged = invalidateDiscovery
+M.onOverhaulPoiAreaChanged = invalidateDiscovery
 M.getMostRecentCargoContainerData = function() return runtime.mostRecentCargoContainerData end
 
 M.playerAtFacilityStall = parts.pois.playerAtFacilityStall
@@ -550,6 +612,7 @@ local function setupLogisticsForMap(mapId)
   local ready = deliveryServices.generator.hasFacilities() or not mapSetup.mapHadProviders
   mapSetup.loadedMapId = ready and mapId or nil
   mapSetup.completedMapId = mapSetup.loadedMapId
+  invalidateDiscovery()
   requestDeliveryPoiRefresh(true)
   return ready
 end
@@ -593,6 +656,7 @@ local function onOverhaulActive(active)
     mapSetup.completedMapId = nil
     mapSetup.mapHadProviders = false
     runtime.deliveryModeActive = false
+    resetDiscovery()
     persistence.reset()
     clearDeliveryParkingReservations()
     return
@@ -602,6 +666,7 @@ end
 M.onOverhaulActive = onOverhaulActive
 M.onOverhaulBeforeCareerLevelSwitch = function()
   persistence.shelveForeign()
+  resetDiscovery()
   mapSetup.loadedMapId = nil
   mapSetup.mapHadProviders = false
 end
@@ -633,11 +698,6 @@ M.onUpdate = function(dtReal, dtSim, dtRaw)
   if poiRefresh.framesLeft then
     withoutGeneration(refreshDeliveryWorldPoisIfPending)
   end
-  poiRefresh.scanTimer = poiRefresh.scanTimer + (dtReal or 0)
-  if poiRefresh.scanTimer >= config.poiScanIntervalSec then
-    poiRefresh.scanTimer = 0
-    withoutGeneration(parts.pois.refreshDeliveryWorldPoisIfChanged)
-  end
   if not gameClock.paused then
     gameClock.seconds = gameClock.seconds + dtSim * config.timeScale
   end
@@ -650,13 +710,41 @@ M.onUpdate = function(dtReal, dtSim, dtRaw)
     deliveryServices.generator.updateBackgroundGeneration(tickTimer > 1)
   end
   if tickTimer > 1 then
-    persistence.reconcile()
-    M.getNearbyVehicleCargoContainers(nop)
     tickTimer = tickTimer - 1
   end
 
-  -- check if container weights need to be updated, only if unpauses
-  if dtSim > 10e-10 then
+  -- Events coalesce into one discovery pass. The bounded fallback covers moving
+  -- loose containers and third-party changes that do not publish lifecycle hooks.
+  if overhaul_career_career and overhaul_career_career.isActive() and not levelSwitchInProgress() then
+    discovery.elapsed = discovery.elapsed + (dtSim or 0)
+    discovery.eventElapsed = discovery.eventElapsed + (dtReal or 0)
+    discovery.poiElapsed = discovery.poiElapsed + (dtReal or 0)
+    local interval = runtime.deliveryModeActive and config.activeRefreshIntervalSec or config.idleRefreshIntervalSec
+    if gameClock.seconds >= discovery.nextExpiry then
+      discovery.nextExpiry = math.huge
+      for cargo in pairs(runtime.poiCargoSnapshot) do trackCargoExpiry(cargo) end
+      discovery.poiDirty = true
+    end
+    local fallbackDue = discovery.elapsed >= interval
+    -- A lost bridge reply must not disable the bounded safety pass.
+    local containersDue = fallbackDue or (not discovery.inFlight and discovery.dirty and discovery.eventElapsed >= config.poiScanIntervalSec)
+    if containersDue then
+      discovery.dirty, discovery.elapsed, discovery.eventElapsed = false, 0, 0
+      local scan = {}
+      discovery.inFlight = scan
+      persistence.reconcile()
+      M.getNearbyVehicleCargoContainers(function()
+        if discovery.inFlight == scan then discovery.inFlight = nil end
+      end)
+    end
+    if containersDue or (discovery.poiDirty and discovery.poiElapsed >= config.poiScanIntervalSec) then
+      discovery.poiDirty, discovery.poiElapsed = false, 0
+      withoutGeneration(parts.pois.refreshDeliveryWorldPoisIfChanged)
+    end
+  end
+
+  -- Weight requests may outlive delivery mode (unloading must clear the last load).
+  if dtSim > 10e-10 and runtime.updateWeightsScheduled then
     M.updateContainerWeights()
   end
   profilerPopEvent("Delivery DeliveryManager")
@@ -669,6 +757,7 @@ local function startDeliveryMode()
   bindDeliveryDeps()
   log("I", "", "Delivery Mode Started.")
   runtime.deliveryModeActive = true
+  invalidateDiscovery()
   gameplay_rawPois.clear()
   requestDeliveryPoiRefresh(true)
   deliveryServices.tasklist.sendCargoToTasklist()
@@ -749,6 +838,7 @@ local function exitDeliveryMode(explicitAbandon, fromEmployment)
   parcelManager.clearAllTransientMoves()
 
   runtime.deliveryModeActive = false
+  invalidateDiscovery()
   local employment = overhaul_career_work_employment
   if explicitAbandon and not fromEmployment and employment then
     employment.onLogisticsAbandoned()
@@ -935,6 +1025,7 @@ M.onOverhaulTuningStarted = function()
 end
 
 M.onTeleportedToGarage = function(garageId, veh)
+  invalidateDiscovery()
   persistence.reconcile()
 end
 

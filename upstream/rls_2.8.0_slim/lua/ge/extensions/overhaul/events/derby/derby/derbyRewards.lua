@@ -298,6 +298,7 @@ function lib.create(ownerServices)
     local finalizedPayload = {
       raceName = derbyState.activeEvent,
       finishTime = ownerServices.getElapsedEventTime(),
+      historyPrize = summary.historyPrize or 0,
       disciplineIds = { "demo" },
       invalidLap = not summary.eligible,
       resultMetrics = {
@@ -317,7 +318,7 @@ function lib.create(ownerServices)
       tostring((derbyState.activeEventCfg and derbyState.activeEventCfg.label) or "Event")
     )
     local skillKey = ownerServices.freConfig.getSkillKey("demo") or "careerSkills-mayhem"
-    overhaul_career_economy_payment.payout(require("overhaul/lib/finance/metadata").tagPayout({
+    local accepted = overhaul_career_economy_payment.payout(require("overhaul/lib/finance/metadata").tagPayout({
       amount = money,
       xp = { [skillKey] = xp },
       label = label,
@@ -325,6 +326,7 @@ function lib.create(ownerServices)
       reason = { canBeNegative = false },
       fullReward = true,
     }, "activity:derby", {vehicleRole = "player"}))
+    summary.historyPrize = accepted == true and money or 0
     summary.money = money
     summary.grossMoney = grossMoney
     summary.repairCut = repairCut
@@ -364,13 +366,20 @@ function lib.create(ownerServices)
       summary.noRewardDetail = "Rewards are only available in Career mode."
       return summary
     end
-    if overhaul_events_fre_race then announceFinishedRace(summary, playerWasEliminated, eliminationReason) end
+    local function finish()
+      if overhaul_events_fre_race then announceFinishedRace(summary, playerWasEliminated, eliminationReason) end
+      return summary
+    end
+    local function decline(detail, message)
+      declineReward(summary, detail, message)
+      return finish()
+    end
     if not summary.eligible then
-      return declineReward(summary, "1st place required for rewards.", "No payout (1st place required).")
+      return decline("1st place required for rewards.", "No payout (1st place required).")
     end
     local eventReward = getModeRewardBase(summary.participantCount)
     if eventReward <= 0 then
-      return declineReward(summary, "No payout configured for this event.", "No payout configured.")
+      return decline("No payout configured for this event.", "No payout configured.")
     end
     local levelMult, xpMult = getDerbyRewardModifiers()
     local grossMoney, economyMult = calculateDerbyGrossMoney(eventReward, derbyState.activeEventCfg, levelMult)
@@ -381,9 +390,9 @@ function lib.create(ownerServices)
     local money = math.max(0, grossMoney - repairCut)
     local xpBaseMoney = math.max(0, eventReward * economyMult)
     local xp = math.max(0, math.floor((getModeXpReward(xpBaseMoney) * xpMult) + 0.5))
-    if money <= 0 and xp <= 0 then return declineReward(summary, "No payout generated.", "No payout generated.") end
+    if money <= 0 and xp <= 0 then return decline("No payout generated.", "No payout generated.") end
     payOutReward(summary, eventReward, grossMoney, repairCut, money, xp, economyMult, levelMult)
-    return summary
+    return finish()
   end
 
   return {

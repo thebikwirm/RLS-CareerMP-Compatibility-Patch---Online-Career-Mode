@@ -1,5 +1,9 @@
 -- Mining haul shifts: ore pickup, delivery and per-ton pay.
 -- Read config, shift state, loading helpers, payouts, frame updates, public actions and save hooks.
+local recordJob = require("overhaul/lib/progression/logbookFeed").register("overhaul.miningDeliveryCompleted", {
+  title = "Mining delivery completed", label = "Jobs", icon = "deliveryTruck"
+}, "jobs/miningHaul.lua")
+
 local M = {}
 local vehicleCommands = require('overhaul/lib/vehicles/vehicleCommands')
 local statePush = require('overhaul/lib/ui/statePush')
@@ -809,12 +813,13 @@ local function payDelivery(amount)
   amount = math.floor(baseAmount * skillRewards.getOperatorMoneyBonusMultiplier(3, operatorLevel) + 0.5)
   local operatorXp = math.max(1, math.floor(baseAmount / 10))
   if overhaul_career_career.isActive() then
-    overhaul_career_economy_payment.payout(require("overhaul/lib/finance/metadata").tagPayout({
+    local accepted = overhaul_career_economy_payment.payout(require("overhaul/lib/finance/metadata").tagPayout({
       amount = amount,
       xp = {["careerSkills-operator"] = operatorXp},
       label = "Mining Company ore delivery",
       tags = {"gameplay", "miningHaul", "delivery"}
     }, "activity:miningHaul", {vehicleId = state.inventoryId}))
+    if accepted == true then recordJob({detail = "Ore delivered", money = amount}) end
   end
   Engine.Audio.playOnce("AudioGui", "event:>UI>Career>Buy_01")
   require("overhaul/lib/save/store").request("miningHaul:payDelivery")

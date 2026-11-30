@@ -4,32 +4,109 @@
     <BngScreenHeading>{{ $t("ui.career.logbook.subHeading") }}</BngScreenHeading>
     <div
       bng-ui-scope="logbook"
-      class="career-logbook-wrapper"
+      class="rls-house career-logbook-wrapper"
       v-bng-on-ui-nav:back,menu="exit"
       v-bng-on-ui-nav:tab_l="sectionTabs && sectionTabs.goPrev"
       v-bng-on-ui-nav:tab_r="sectionTabs && sectionTabs.goNext">
       <div class="career-logbook-container">
         <div class="career-logbook-list">
-          <Tabs ref="sectionTabs" @change="tabChange" class="bng-tabs" :make-tab-header-classes="tabDetails => ({ flagged: tabDetails.data.hasNew })">
-            <Tab v-for="tabDetail in logbookTabs" :key="tabDetail.id" :heading="$t(tabDetail.name)" :active="tabDetail.isPreselected" :data="tabDetail">
+          <Tabs ref="sectionTabs" :selected-index="selectedTabIndex" @change="tabChange" class="bng-tabs">
+            <TabList>
+              <template #items="{ tabs, selectTab }">
+                <Button
+                  v-for="tab in tabs"
+                  :key="tab.index"
+                  class="tab-item no-focus-frame"
+                  :class="{ 'tab-active-tab': tab.active, 'no-hover': tab.active, flagged: logbookTabs[tab.index].hasNew }"
+                  bng-no-nav="true"
+                  @click="selectHeading(tab.index, selectTab, $event)">
+                  <span>{{ tab.heading }}</span>
+                </Button>
+              </template>
+            </TabList>
+            <Tab v-for="tabDetail in logbookTabs" :key="tabDetail.id" :tab-heading="$t(tabDetail.name)">
               <div class="logbook-list-wrapper" v-bng-ui-nav-scroll>
-                <div
-                  v-for="(entry, index) in tabDetail.entries"
-                  :key="entry.entryId"
-                  bng-nav-item
-                  v-bng-ui-nav-focus="tabDetail.entries.length - index"
-                  v-bng-sound-class="'bng_click_generic_small'"
-                  class="career-logbook-item"
-                  :class="{ selected: selectedEntry !== undefined && selectedEntry.entryId == entry.entryId }"
-                  @click="toggleExpand(entry)">
-                  <div class="career-logbook-item-content">
-                    <div class="career-logbook-meta">
-                      <div>{{ $ctx_t(entry.cardTypeLabel) }}</div>
-                      <BngDivider class="vertical-divider"></BngDivider>
-                      <div v-bng-relative-time="entry.time"></div>
-                      <div class="career-logbook-newmark" v-show="entry.isNew"></div>
+                <p v-if="!tabDetail.entries.length" class="logbook-empty">{{ emptyTabText(tabDetail.id) }}</p>
+                <div v-for="(entry, index) in tabDetail.entries" :key="entry.entryId" class="integrated-entry"
+                  :class="{ expanded: selectedEntry?.entryId === entry.entryId }">
+                  <LogbookActivityRow
+                    v-if="tabDetail.id === 'history'"
+                    :entry="entry"
+                    :selected="selectedEntry?.entryId === entry.entryId"
+                    v-bng-ui-nav-focus="tabDetail.entries.length - index"
+                    @click="toggleExpand(entry, $event)" />
+                  <button
+                    v-else
+                    :aria-expanded="selectedEntry?.entryId === entry.entryId"
+                    type="button"
+                    bng-nav-item
+                    v-bng-ui-nav-focus="tabDetail.entries.length - index"
+                    v-bng-sound-class="'bng_click_generic_small'"
+                    class="row career-logbook-item"
+                    :class="{ selected: selectedEntry !== undefined && selectedEntry.entryId == entry.entryId }"
+                    @click="toggleExpand(entry, $event)">
+                    <span class="row-copy">
+                      <span class="career-logbook-meta">
+                        <span class="caption">{{ $ctx_t(entry.cardTypeLabel) }}</span>
+                        <span class="career-logbook-time" v-bng-relative-time="entry.time"></span>
+                      </span>
+                      <strong class="career-logbook-item-label">{{ $ctx_t(entry.title) }}</strong>
+                    </span>
+                    <span class="pill accent career-logbook-new" v-show="entry.isNew">{{ newLabel() }}</span>
+                  </button>
+                  <div v-if="selectedEntry?.entryId === entry.entryId" class="entry-content">
+                    <!-- TODO - Future fix, bring these images inside the Vue code area? -->
+                    <div v-if="selectedEntry.cover" class="logbook-cover-image" :style="{ backgroundImage: `url(${selectedEntry.cover})` }">
+                      <h1 v-if="selectedEntry.coverText">{{ selectedEntry.coverText }}</h1>
                     </div>
-                    <div class="career-logbook-item-label">{{ $ctx_t(entry.title) }}</div>
+
+                    <LogbookActivityDetails v-if="tabDetail.id === 'history' && selectedEntry.plainText" :entry="selectedEntry" />
+                    <div v-else class="logbook-description">
+                      <DynamicComponent v-if="selectedEntry._ready" :template="$ctx_t(selectedEntry.text)" />
+                    </div>
+
+                    <!-- only include this part if the element has a table -->
+                    <div v-if="selectedEntry.tables" class="logbook-description logbook-table">
+                      <table v-for="(table, keyT) in selectedEntry.tables" :key="keyT">
+                        <tbody>
+                          <tr>
+                            <th v-for="(header, keyH) in table.headers" :key="keyH">
+                              {{ header }}
+                            </th>
+                          </tr>
+                          <tr v-for="(row, keyR) in table.rows" :key="keyR">
+                            <td v-for="(data, keyD) in row" :key="keyD">
+                              <RewardsPills
+                                v-if="typeof data === 'object' && data !== null && data.hasOwnProperty('type') && data.type === 'rewards'"
+                                :rewards="data.rewards"
+                                :hideNumbers="false" />
+                              <DynamicComponent v-else :template="$ctx_t(data)" />
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+
+                    <!-- quest-shaped entries of older saves: their progress, read-only history (no claim, B0-07c2) -->
+                    <hr v-if="selectedEntry.type === 'quest' && questProgress.length" />
+                    <div v-if="selectedEntry.type === 'quest' && questProgress.length" class="logbook-description quest-status">
+                      <h4>{{ $translate.instant("ui.career.logbook.milestoneStatus") }}</h4>
+                      <div v-for="prog in questProgress">
+                        <div class="quest-stats-wrapper">
+                          <div class="quest-labels">
+                            <BngIcon v-if="prog.done" class="check-icon"
+                              :type="prog.failed ? icons.missionCheckboxCross : prog.done ? icons.checkboxOn : icons.checkboxOff" />
+                            <div class="progress-label">{{ $ctx_t(prog.label) }}</div>
+
+                          </div>
+                          <div v-if="prog.type === 'progressBar'" class="progressbar-background">
+                            <div
+                              class="progressbar-fill"
+                              :style="{ width: (prog.currValue > 0 ? (prog.currValue / (prog.maxValue - prog.minValue)) * 100 : 0) + '%' }"></div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -37,75 +114,6 @@
           </Tabs>
         </div>
 
-        <div class="career-logbook-details">
-          <BngCard class="career-logbook-content-card" v-show="selectedEntry !== undefined">
-            <BngCardHeading class="logbook-entry-heading" type="ribbon"
-              >{{ selectedEntry && $ctx_t(selectedEntry.title) }}
-              <div class="career-logbook-title-newmark" v-show="selectedEntry.isNew"></div>
-              <BngButton class="exitButton" @click="exit" :accent="ACCENTS.attention" v-bng-sound-class="'bng_back_generic'"
-                ><BngBinding ui-event="back" deviceMask="xinput" />{{ $translate.instant("ui.common.back") }}</BngButton
-              >
-            </BngCardHeading>
-            <div class="career-logbook-meta">
-              <div>{{ $ctx_t(selectedEntry.cardTypeLabel) }}</div>
-              <BngDivider class="vertical-divider"></BngDivider>
-              <div v-bng-relative-time="selectedEntry.time"></div>
-            </div>
-            <div class="card-body" v-bng-ui-nav-scroll.force>
-              <!-- TODO - Future fix, bring these images inside the Vue code area? -->
-              <div v-if="selectedEntry.cover" class="logbook-cover-image" :style="{ backgroundImage: `url(${selectedEntry.cover})` }">
-                <h1 v-if="selectedEntry.coverText">{{ selectedEntry.coverText }}</h1>
-              </div>
-
-              <div class="logbook-description"><DynamicComponent v-if="selectedEntry._ready" :template="$ctx_t(selectedEntry.text)" /></div>
-
-              <!-- only include this part if the element has a table -->
-              <div v-if="selectedEntry.tables" class="logbook-description logbook-table">
-                <table v-for="(table, keyT) in selectedEntry.tables" :key="keyT">
-                  <tbody>
-                    <tr>
-                      <th v-for="(header, keyH) in table.headers" :key="keyH">
-                        {{ header }}
-                      </th>
-                    </tr>
-                    <tr v-for="(row, keyR) in table.rows" :key="keyR">
-                      <td v-for="(data, keyD) in row" :key="keyD">
-                        <RewardsPills
-                          v-if="typeof data === 'object' && data !== null && data.hasOwnProperty('type') && data.type === 'rewards'"
-                          :rewards="data.rewards"
-                          :hideNumbers="false" />
-                        <DynamicComponent v-else :template="$ctx_t(data)" />
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-
-              <!-- quest-shaped entries of older saves: their progress, read-only history (no claim, B0-07c2) -->
-              <hr v-if="selectedEntry.type === 'quest' && questProgress.length" />
-              <div v-if="selectedEntry.type === 'quest' && questProgress.length" class="logbook-description quest-status">
-                <h4>{{ $translate.instant("ui.career.logbook.milestoneStatus") }}</h4>
-                <div v-for="prog in questProgress">
-                  <div class="quest-stats-wrapper">
-                    <div class="quest-labels">
-                      <BngIcon v-if="prog.done" class="check-icon"
-                        :type="prog.failed ? icons.missionCheckboxCross : prog.done ? icons.checkboxOn : icons.checkboxOff" />
-                      <div class="progress-label">{{ $ctx_t(prog.label) }}</div>
-                      <!-- <span ng-if="prog.type === 'progressBar'" class="progressbar-value" ng-init="logValue($scope)">
-                        {{ // prog.currValue | number:2 }} / {{ // prog.maxValue }}
-                      </span> -->
-                    </div>
-                    <div v-if="prog.type === 'progressBar'" class="progressbar-background">
-                      <div
-                        class="progressbar-fill"
-                        :style="{ width: (prog.currValue > 0 ? (prog.currValue / (prog.maxValue - prog.minValue)) * 100 : 0) + '%' }"></div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </BngCard>
-        </div>
       </div>
     </div>
   </LayoutSingle>
@@ -113,15 +121,18 @@
 
 <script setup>
 import { LayoutSingle } from "@/common/layouts"
-import { BngButton, ACCENTS, BngScreenHeading, BngDivider, BngCard, BngCardHeading, BngIcon, icons, BngBinding } from "@/common/components/base"
-import { Tabs, Tab, DynamicComponent } from "@/common/components/utility"
+import { BngScreenHeading, BngIcon, icons } from "@/common/components/base"
+import { Tabs, Tab, TabList, Button, DynamicComponent } from "@/common/components/utility"
 import { vBngRelativeTime, vBngBlur, vBngSoundClass, vBngOnUiNav, vBngUiNavScroll, vBngUiNavFocus } from "@/common/directives"
 import { $content, $translate } from "@/services"
 
 import { lua } from "@/bridge"
-import { ref, computed, onMounted, onUnmounted, onBeforeMount } from "vue"
+import { ref, computed, nextTick, onMounted, onUnmounted, onBeforeMount } from "vue"
+import LogbookActivityDetails from "../components/LogbookActivityDetails.vue"
+import LogbookActivityRow from "../components/LogbookActivityRow.vue"
 import RewardsPills from "@/modules/career/components/progress/RewardsPills.vue"
 import { useRouteDataStore } from "@/services/routeData"
+import { setFocus } from "@/services/uiNavFocus"
 import { useUINavScope } from "@/services/uiNav"
 useUINavScope("logbook") // UI Nav events to fire from (or from focused element inside) element with attribute: bng-ui-scope="logbook"
 
@@ -129,8 +140,19 @@ const props = defineProps({
   id: String,
 })
 
+// Match stock TabList's controller focus handoff when selecting a heading.
+const selectHeading = (index, selectTab, event) => {
+  const button = event.currentTarget
+  const hadFocusVisible = document.activeElement?.classList.contains("focus-visible")
+  selectTab(index)
+  if (hadFocusVisible) nextTick(() => setFocus(button))
+}
+
 const sectionTabs = ref()
+const selectedTabIndex = ref(0)
 const routeDataStore = useRouteDataStore()
+
+let preselectedTab
 
 const entryId = computed(() => (props.id !== undefined ? ("" + props.id).replace(/%/g, "/") : undefined))
 
@@ -157,9 +179,30 @@ const logbookTabs = ref([
 
 const checkForNewLogEntries = () => logbookTabs.value.forEach(tab => (tab.hasNew = !!tab.entries.some(i => i.isNew)))
 
+const newLabel = () => {
+  const key = "ui.common.new"
+  const translated = $translate.instant(key)
+  return translated === key ? "New" : translated
+}
+
+const emptyTabText = id => {
+  const key = id === "history" ? "ui.career.logbook.noHistoryEntries" : "ui.career.logbook.noInfoEntries"
+  const translated = $translate.instant(key)
+  // Stock English can be cached before mod locales mount. Keep this local;
+  // the shared locale refresh belongs to the mod bootstrap.
+  if (translated !== key) return translated
+  return id === "history"
+    ? "No activity recorded yet. Purchases, jobs, events and discoveries appear here as you play."
+    : "No information entries available."
+}
+
 function setup(data) {
   data.forEach(entry => {
-    if (Object.hasOwn(entry, "text")) {
+    // Older saves and generic progress entries can omit the category.
+    if (!entry.cardTypeLabel || (typeof entry.cardTypeLabel === "string" && !entry.cardTypeLabel.trim())) {
+      entry.cardTypeLabel = entry.type === "info" ? "Information" : entry.type === "quest" ? "Milestone" : "Activity"
+    }
+    if (Object.hasOwn(entry, "text") && !entry.plainText) {
       // ** TODO ** - move to Vue translate ASAP
       entry.text = $content.bbcode.parse($translate.contextTranslate(entry.text, true))
       entry._ready = true
@@ -173,39 +216,65 @@ function setup(data) {
       for (let entry of tab.entries) {
         if ("" + entry.entryId === entryId.value) {
           toggleExpand(entry)
-          tab.isPreselected = true
+          preselectedTab = tab
+          selectedTabIndex.value = logbookTabs.value.indexOf(tab)
           return
         }
       }
     }
   }
-  if (logbookTabs.value[0].entries.length) toggleExpand(logbookTabs.value[0].entries[0])
+  tabChange({ index: selectedTabIndex.value })
 }
 
-const entry = ref({}),
-  selectedEntry = ref({}),
-  reward = ref({})
+const selectedEntry = ref()
+let selectedRow
 
 let readTimer
 
-const toggleExpand = entry =>
-  setTimeout(() => {
-    readTimer && clearTimeout(readTimer)
-    selectedEntry.value = entry
-    readTimer = window.setTimeout(() => {
-      selectedEntry.value.isNew = false
-      checkForNewLogEntries()
-      lua.overhaul_career_progression_logbook.setLogbookEntryRead(entry.entryId, true)
-    }, 1000)
-  }, 0)
+const collapseEntry = () => {
+  clearTimeout(readTimer)
+  selectedEntry.value = undefined
+}
 
-const tabChange = newTab => {
-  if (entryId.value) {
-    entryId.value = undefined
+const toggleExpand = (entry, event) => {
+  const row = event?.currentTarget
+  const keepFocusVisible = row?.classList.contains("focus-visible") || event?.detail === 0
+  const wasExpanded = selectedEntry.value?.entryId === entry.entryId
+  collapseEntry()
+  if (wasExpanded) {
+    if (keepFocusVisible) nextTick(() => { if (row?.isConnected) setFocus(row, true, false, true) })
     return
   }
-  let tab = logbookTabs.value[newTab.id]
-  if (!tab || !tab.entries || tab.entries.length === 0) return
+  selectedEntry.value = entry
+  selectedRow = event?.currentTarget
+  nextTick(() => {
+    // The keyed button stays mounted, so confirm does not move controller focus.
+    const expanded = document.querySelector(".integrated-entry.expanded")
+    selectedRow = expanded?.querySelector("button")
+    expanded?.scrollIntoView({ block: "nearest" })
+    // Very long legacy articles must leave their toggle visible too.
+    selectedRow?.scrollIntoView({ block: "nearest" })
+    if (keepFocusVisible && row?.isConnected) setFocus(row, true, false, true)
+  })
+  readTimer = window.setTimeout(() => {
+    entry.isNew = false
+    checkForNewLogEntries()
+    lua.overhaul_career_progression_logbook.setLogbookEntryRead(entry.entryId, true)
+  }, 1000)
+}
+
+const tabChange = newTab => {
+  const tab = logbookTabs.value[newTab.index]
+  if (!tab) return
+  selectedTabIndex.value = newTab.index
+  const skipPreselected = tab && tab === preselectedTab
+  preselectedTab = undefined
+  if (skipPreselected) return
+  if (!tab.entries || tab.entries.length === 0) {
+    collapseEntry()
+    return
+  }
+  collapseEntry()
   toggleExpand(tab.entries[0])
 }
 const questProgress = computed(() => {
@@ -215,6 +284,12 @@ const questProgress = computed(() => {
 })
 
 const exit = () => {
+  if (selectedEntry.value) {
+    collapseEntry()
+    const row = selectedRow
+    nextTick(() => { if (row?.isConnected) setFocus(row, true, false, true) })
+    return
+  }
   if (String(routeDataStore.routeName || "").startsWith("pause.career")) {
     lua.extensions.ui_router.back()
     return
@@ -231,42 +306,39 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  clearTimeout(readTimer)
   lua.simTimeAuthority.popPauseRequest('logbook')
 })
 </script>
 
 <style lang="scss" scoped>
-$textcolor: #fff;
-$fontsize: 1rem;
+@use "@/styles/rls_career_overhaul/modules/career/styles/rlsHouse.scss" as *;
 
-.exitButton {
-  position: absolute;
-  right: 0.5em;
-  top: 0;
-}
-
-:deep(.logbook-entry-heading) {
-  padding-bottom: 0.75em;
-  margin-bottom: 0;
-}
-
-.flex-row {
-  display: flex;
-  flex-direction: row;
-  flex-wrap: wrap;
-}
+// A single house list; each selected entry discloses its content in place.
 
 hr {
-  margin: 0.5em;
+  margin: 0.5em 0;
   border: none;
-  border-top: 1px solid var(--bng-cool-gray-600);
+  border-top: 1px solid var(--line);
 }
 
 .logbook-layout {
   padding: 1em;
   --content-flow: column;
-  color: $textcolor;
-  font-size: $fontsize;
+  color: #fff;
+  font-size: 1rem;
+}
+
+// The custom TabList items retain the stock heading styles.
+.career-logbook-list .tab-item {
+  text-overflow: ellipsis;
+  overflow: visible;
+  --bng-bg-border-width: 0;
+  --bng-button-margin: 0;
+  --bng-button-min-width: 4em;
+  &.tab-active-tab {
+    --bng-bg-image: linear-gradient(0deg, rgba(var(--tab-bg-active-line), 1) 0.25rem, rgba(var(--tab-bg-active-line), 0.3) 0.2501rem, rgba(var(--tab-bg-active-line), 0) 1rem);
+  }
 }
 
 .career-logbook-list :deep(.tab-item.flagged::after) {
@@ -280,14 +352,12 @@ hr {
   right: 0.2em;
 }
 
-.logbook-list-wrapper {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  justify-content: flex-start;
-  flex: 1 1 auto;
-  padding-top: 0.25em;
-  overflow-y: auto;
+.logbook-empty {
+  padding: 1rem;
+  margin: 0 0.45rem 0 0.25rem;
+  background: var(--bng-cool-gray-900, #151820);
+  border-radius: var(--bng-corners-1);
+  line-height: 1.5;
 }
 
 .career-logbook-wrapper {
@@ -296,254 +366,136 @@ hr {
   justify-content: center;
   flex: 1 1 auto;
   height: 1px;
+  font-size: 1rem;
 }
-
-// .career-logbook-wrapper > * {
-//   padding: 1em;
-//   font-family: "Overpass", var(--fnt-defs) !important;
-//   display: flex;
-//   flex-direction: column;
-//   position: relative;
-//   box-sizing: border-box;
-//   justify-self: center;
-// }
 
 .career-logbook-wrapper > * {
-  max-width: 90em;
+  max-width: 68rem;
+  width: 100%;
   flex: 0 0 auto;
-}
-
-.career-logbook-wrapper .tab-list {
-  background-color: var(--bng-black-o8);
 }
 
 .career-logbook-container {
   display: flex;
   flex: 0 1 auto;
   flex-direction: row;
-  justify-content: flex-start;
   align-items: stretch;
+  gap: 1em;
   height: 100%;
 }
 
 .career-logbook-list {
   display: flex;
   flex-direction: column;
-  flex: 0 0 42ch;
-  overflow: hidden auto;
-  max-height: 100%;
-}
-
-.career-logbook-list .tab-panel {
-  overflow: hidden auto;
-  height: 100%;
-  box-sizing: border-box;
-  padding: 1em 0.5em 1em 1em;
-}
-
-.career-logbook-list .tab-container {
-  height: 100%;
-}
-
-.career-logbook-list .tab-content {
-  padding: 0.75em 0.5em 0.75em 0.75em;
-  overflow: hidden auto;
-  height: 100%;
-  box-sizing: border-box;
-}
-
-.career-logbook-item {
-  flex: 1 0 auto;
-  display: flex;
-  flex-direction: column;
-  border-radius: var(--bng-corners-1);
-  margin-left: 0.25em;
-  margin-right: 0.45em;
-  background-color: var(--bng-black-o6);
-  position: relative;
-  box-shadow: inset 0px 0 0 transparent;
-  box-sizing: border-box;
-  transition: all 0.2s ease-in-out;
-  color: white;
-}
-
-.career-logbook-item:not(last-child) {
-  margin-bottom: 0.75em;
-}
-
-.career-logbook-item:hover {
-  background-color: var(--bng-orange-900);
-}
-
-.career-logbook-item:focus {
-  background-color: var(--bng-orange-900);
-}
-
-.career-logbook-item.selected:after {
-  box-shadow: inset -0.25em 0 0 var(--bng-orange-600);
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  right: 0;
-  width: 25%;
-  background: linear-gradient(270deg, rgba(255, 102, 0, 0.4) 0%, rgba(255, 102, 0, 0) 100%);
-  border-radius: 0 var(--bng-corners-1) var(--bng-corners-1) 0;
-  z-index: 7;
-}
-
-.career-logbook-item-content {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  padding: 0.5em 1.5em 0.625em 1em;
-  z-index: 9;
-  cursor: pointer;
-}
-
-.career-logbook-meta {
-  display: flex;
-  flex-direction: row;
-  justify-content: flex-start;
-  align-items: baseline;
-  color: var(--bng-cool-gray-200);
-  flex: 0 0 auto;
-  font-family: var(--fnt-defs) !important;
-  line-height: 1.5em;
-}
-
-.career-logbook-meta .vertical-divider {
-  background: var(--bng-cool-gray-200);
-}
-
-.career-logbook-meta > :nth-child(3) {
-  color: var(--bng-cool-gray-500);
-}
-
-.career-logbook-item-label {
-  padding: 0.125em 0 0 0;
-  font-size: 1.25em;
-  font-weight: 500;
-  line-height: 125%;
-  flex: 1 0 auto;
-  font-family: "Overpass", var(--fnt-defs);
-}
-
-@keyframes new-pulse {
-  0% {
-    box-shadow: 0 0 0.75em rgba(218, 196, 52, 0.75);
-  }
-  100% {
-    box-shadow: 0 0 1em rgba(218, 196, 52, 1);
-  }
-}
-
-.career-logbook-newmark {
-  content: " ";
-  background: var(--bng-ter-yellow-100);
-  box-shadow: 0 0 1em var(--bng-ter-yellow-300);
-  animation: new-pulse 2s cubic-bezier(0.2, 0.01, 0.12, 1) 1s infinite alternate-reverse;
-  width: 1em;
-  height: 1em;
-  border-radius: 999px;
-  position: absolute;
-  top: 0.75em;
-  right: 0.75em;
-}
-
-.career-logbook-title-newmark {
-  content: " ";
-  background: var(--bng-ter-yellow-100);
-  box-shadow: 0 0 0.75em var(--bng-ter-yellow-300);
-  animation: new-pulse 2s cubic-bezier(0.2, 0.01, 0.12, 1) 1s infinite alternate-reverse;
-  width: 0.65em;
-  height: 0.65em;
-  border-radius: 999px;
-  display: inline-block;
-  margin-left: 0.25em;
-}
-
-.career-logbook-details {
-  display: flex;
-  flex-direction: column;
   flex: 1 1 auto;
+  min-width: 0;
+  max-height: 100%;
   overflow: hidden;
-  padding: 0 0 0 1em;
-}
-
-.career-logbook-details .bng-title-wrapper {
-  padding-bottom: 0;
-}
-
-.career-logbook-content-card {
-  flex: 1 0 auto;
-  overflow: hidden auto;
-  background-color: var(--bng-ter-blue-gray-900) !important;
-  height: 100%;
-  & :deep(.card-cnt) {
-    background-color: var(--bng-ter-blue-gray-900) !important;
+  padding: var(--space-2);
+  border-radius: var(--radius-control);
+  background: var(--page);
+  // stock Tabs read these; quiet strip, orange line under the open tab only
+  :deep(.bng-tabs) {
+    flex: 1 1 auto;
+    min-height: 0;
+    --tab-bg: transparent;
+    --tab-content-bg: transparent;
+    --tab-list-padding: 0.25em 0.25em 0;
+    --tab-list-margin: 0 0 0.35em 0;
+    --tab-list-bottom-border: 1px solid var(--line);
   }
 }
 
-.career-logbook-content-card .career-logbook-heading {
-  margin-bottom: 0;
-}
-
-.career-logbook-content-card .career-logbook-meta {
-  padding-left: 2em;
-}
-
-.career-logbook-content-card .card-cnt {
-  padding: 0;
-}
-
-.career-logbook-content-card .card-cnt .card-cnt .card-body {
+// house scrollbar; the class is not set in the template so the tab markup above stays untouched
+.logbook-list-wrapper {
+  @extend .scroll;
   display: flex;
   flex-direction: column;
-  justify-content: flex-start;
-  align-items: stretch;
+  gap: 0.5em;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 0.25em 0.15em 0.25em 0;
+  overflow-y: auto;
 }
 
-.card-body {
-  overflow-y: auto;
-  // position: absolute;
-  // top: 87px;
-  // bottom: 0;
-  // left:0;
-  // right:0;
-  flex: 0 1 auto;
-  min-height: 0;
-  &.with-rewards {
-    bottom: 67px;
+// rows keep their own height; a short History list used to stretch each row to fill the column
+.row.career-logbook-item {
+  flex: 0 0 auto;
+  align-items: flex-start;
+  padding: 0.65em 0.85em 0.6em;
+  transition: background-color 0.12s ease;
+  &.selected {
+    background: var(--panel-2);
   }
 }
 
-.career-logbook-content-card .card-cnt > .card-body > * {
-  padding: 0 1.75em 2em 2em;
+.career-logbook-meta,
+.row-copy .career-logbook-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75em;
+  font-size: inherit;
+  min-width: 0;
+  color: var(--muted);
 }
 
-.career-logbook-content-card .career-logbook-meta {
-  padding-bottom: 0.75em;
+.career-logbook-meta .caption,
+.row-copy .career-logbook-meta .caption {
+  color: var(--muted);
+  font-size: 0.78em;
+  min-width: 0;
 }
 
-.career-logbook-content-card .logbook-cover-image {
-  box-sizing: border-box;
-  min-width: 16em;
-  min-height: 16em;
-  width: 100%;
-  align-self: stretch;
-  max-height: 50vh;
-  background-position: 50% 50%;
-  background-size: cover;
-  margin-bottom: 1em;
+.career-logbook-time,
+.row-copy .career-logbook-time {
   flex: 0 0 auto;
+  color: var(--faint);
+  font-size: 0.85em;
+  font-weight: 600;
+}
+
+.row-copy .career-logbook-item-label {
+  font-size: 1.15em;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: normal;
+}
+
+.career-logbook-new {
+  flex: 0 0 auto;
+  margin-top: 0.1em;
+}
+
+.integrated-entry {
+  flex: 0 0 auto;
+  min-width: 0;
+  background: var(--panel);
+  border-radius: var(--radius-control);
+  &.expanded { background: var(--panel-2); }
+}
+
+.entry-content {
+  padding: 0 1.2em 1.2em 3.75em;
+  overflow-wrap: anywhere;
+}
+
+.logbook-cover-image {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 16em;
+  max-height: 50vh;
+  aspect-ratio: 16 / 5;
+  margin-bottom: 1.25em;
   display: flex;
   align-items: center;
   justify-content: center;
-  background-color: var(--bng-ter-blue-gray-700);
+  border-radius: var(--radius-panel);
+  background-color: var(--photo);
+  background-position: 50% 50%;
+  background-size: cover;
 }
 
-.career-logbook-content-card .logbook-cover-image > h1 {
+.logbook-cover-image > h1 {
   font-family: "Overpass", var(--fnt-defs);
   font-weight: 500;
   line-height: 1.25em;
@@ -552,6 +504,10 @@ hr {
 }
 
 /* Content text styles */
+.logbook-plain-text {
+  white-space: pre-wrap;
+}
+
 .logbook-description :deep(p) {
   font-family: var(--fnt-defs);
   margin-bottom: 1rem;
@@ -648,9 +604,9 @@ hr {
   font-size: 0.875em;
   display: inline-flex;
   padding: 0.25em 0.5em;
-  background-color: var(--bng-ter-blue-gray-800);
-  border-radius: var(--bng-corners-1);
-  border: 0.125em solid var(--bng-ter-blue-gray-700);
+  background-color: var(--panel-2);
+  border-radius: var(--radius-thumb);
+  border: 1px solid var(--line);
 }
 
 .logbook-description :deep(strong) {
@@ -723,54 +679,6 @@ hr {
   height: 3em;
   top: 0.2em;
   left: 0.1em;
-}
-
-.rewards-wrapper,
-.rewards-wrapper * {
-  justify-content: flex-end !important;
-  align-items: center;
-}
-
-.rewards-wrapper .label {
-  font-size: 1.12em;
-  line-height: 1.2em;
-  font-weight: 500;
-  letter-spacing: 0.01em;
-  margin-bottom: -0.2em;
-}
-
-.rewards-wrapper .branch-icon-assembly {
-  margin: 0;
-  margin-right: 0.25em;
-}
-
-.rewards-section > div {
-  padding: 0 1em 0.25em 0;
-}
-
-.rewards-section {
-  padding: 0 1em;
-  font-family: "Overpass", var(--fnt-defs);
-  font-weight: 800;
-  font-style: italic;
-}
-
-.rewards-section span {
-  vertical-align: baseline;
-  transform: translateY(0.25em);
-  font-size: 1.25em;
-}
-
-.reward-icon {
-  min-width: 1.25em;
-  min-height: 1.25em;
-  margin: 0 0.2em;
-  display: inline-block;
-}
-
-.career-logbook-details card-footer {
-  padding: 0.5em 2em;
-  border-top: 1px solid rgba(255, 255, 255, 0.2);
 }
 
 .logbook-table {

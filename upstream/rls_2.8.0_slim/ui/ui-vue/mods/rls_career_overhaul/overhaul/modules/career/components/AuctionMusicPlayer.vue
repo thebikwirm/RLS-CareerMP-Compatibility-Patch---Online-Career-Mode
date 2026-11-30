@@ -1,6 +1,22 @@
+<!-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul ; additional permission: licenses/RLS-BeamNG-Permission.txt
+     Copyright (C) RLS Modding
+     SPDX-License-Identifier: AGPL-3.0-only -->
+
 <template>
-  <div class="rls-house rls-mp-host">
-    <div class="rls-mp">
+  <div class="rls-house rls-mp-host" :class="{ 'rls-mp-mini': compact }" :bng-no-child-nav="compact && !active ? 'true' : null">
+    <div v-if="compact" class="rls-mp-mini-row">
+      <img v-if="state.currentCover" class="rls-mp-mini-art" :src="state.currentCover" alt="" @error="coverFailed" />
+      <span v-else class="rls-mp-mini-art rls-mp-ico-volume" aria-hidden="true"></span>
+      <div class="rls-mp-mini-track" :title="state.currentTitle">
+        <span class="rls-mp-mini-genre">{{ state.activePlaylist || 'Music' }}</span>
+        <span class="rls-mp-mini-title">{{ state.currentTitle || 'No track selected' }}</span>
+      </div>
+      <button v-for="control in miniControls" :key="control.command" type="button" class="rls-mp-icon"
+        :class="control.icon" :aria-label="control.label" :tabindex="active ? 0 : -1"
+        :bng-no-nav="!active ? 'true' : null" bng-nav-item v-bng-ui-nav-focus
+        v-bng-on-ui-nav:ok.asMouse.focusRequired @click="emit('command', control.command)"></button>
+    </div>
+    <div v-else class="rls-mp">
       <div class="rls-mp-row-main">
         <div class="rls-mp-art"
           ><img v-if="state.currentCover" :src="state.currentCover" alt="" @error="coverFailed" /><div v-else class="rls-mp-art-ph"></div
@@ -154,8 +170,13 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import HouseMenu from './house/HouseMenu.vue'
 import { returnFocusToOpener } from '../composables/useScreenEntryFocus'
 import { vBngUiNavFocus, vBngOnUiNav, vBngOnUiNavFocus, vBngScopedNav } from '@/common/directives'
-const props = defineProps({ state: { type: Object, required: true }, active: { type: Boolean, default: true } })
+const props = defineProps({ state: { type: Object, required: true }, active: { type: Boolean, default: true }, compact: Boolean })
 const emit = defineEmits(['command'])
+const miniControls = computed(() => [
+  { command: 'uiPrevious', label: 'Previous track', icon: 'rls-mp-ico-prev' },
+  { command: 'togglePlayback', label: props.state.isPlaying ? 'Pause' : 'Play', icon: props.state.isPlaying ? 'rls-mp-icon-play rls-mp-ico-pause' : 'rls-mp-icon-play rls-mp-ico-play' },
+  { command: 'uiNext', label: 'Next track', icon: 'rls-mp-ico-next' },
+])
 const playlistItems = computed(() => (props.state.playlistNames || []).map(name => ({ value: name, label: name })))
 const volumeOpen = ref(false)
 const clampPercent = value => Math.max(0, Math.min(100, Math.round(Number(value) || 0)))
@@ -765,4 +786,11 @@ button.focus-visible {
     transition: none !important;
   }
 }
+.rls-mp-mini-row { display: flex; align-items: center; gap: .35rem; min-width: 0; }
+.rls-mp-mini-art { width: 1.8rem; height: 1.8rem; flex: 0 0 1.8rem; object-fit: cover; background-color: #282b33; border-radius: .2rem; background-size: 1rem; background-position: center; background-repeat: no-repeat; }
+.rls-mp-mini-track { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.rls-mp-mini-title, .rls-mp-mini-genre { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rls-mp-mini-title { font-size: .78rem; }
+.rls-mp-mini-genre { font-size: .65rem; color: #aeb4be; }
+.rls-mp-mini .rls-mp-icon { width: 1.75rem; height: 1.75rem; min-width: 1.75rem; background-size: 1.1rem; }
 </style>

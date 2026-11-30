@@ -255,11 +255,12 @@ function purchase.new(inputs)
       return false
     end
 
-    local success
+    local success, historyAmountPaid
     if useFinancing and overhaul_career_garage_property_propertyMortgage.isMortgageAvailable() then
       success = purchaseGarageWithFinancing(garage, negotiatedPrice, selectedTerm)
     else
       local totalPrice = negotiatedPrice + calculateClosingFee(negotiatedPrice) + calculateAnnualPropertyTax(negotiatedPrice)
+      historyAmountPaid = totalPrice
       local price = { money = { amount = totalPrice, canBeNegative = false } }
       success = overhaul_career_economy_payment.pay(price, require("overhaul/lib/finance/metadata").tag({ label = "Purchased " .. garage.name }, "purchase", {locationId = garage.id, locationName = garage.name, vehicleRelated = false}))
     end
@@ -268,7 +269,8 @@ function purchase.new(inputs)
     local financed = useFinancing and overhaul_career_garage_property_propertyMortgage.hasMortgage(garage.id)
     inputs.parts.ownership.addPurchasedGarage(garage.id, {
       type = financed and "finance" or "purchase",
-      amountPaid = negotiatedPrice
+      amountPaid = negotiatedPrice,
+      historyAmountPaid = historyAmountPaid
     })
     inputs.parts.ownership.clearFrozenPrice(garageId)
     inputs.parts.ownership.clearPendingNegotiatedPrice(garageId)
@@ -325,19 +327,21 @@ function purchase.new(inputs)
       return true
     end
 
-    local success, financed = false, false
+    local success, financed, historyAmountPaid = false, false, nil
     if useFinancing and overhaul_career_garage_property_propertyMortgage.isMortgageAvailable() then
       success = purchaseGarageWithFinancing(garage, listedPrice, selectedTerm)
       financed = success
     else
       local totalPrice = listedPrice + calculateClosingFee(listedPrice) + calculateAnnualPropertyTax(listedPrice)
+      historyAmountPaid = totalPrice
       local priceTable = { money = { amount = totalPrice, canBeNegative = false } }
       success = overhaul_career_economy_payment.pay(priceTable, require("overhaul/lib/finance/metadata").tag({ label = "Purchased " .. garage.name }, "purchase", {locationId = garage.id, locationName = garage.name, vehicleRelated = false}))
     end
     if not success then return false end
     inputs.parts.ownership.addPurchasedGarage(garage.id, {
       type = financed and "finance" or "purchase",
-      amountPaid = listedPrice
+      amountPaid = listedPrice,
+      historyAmountPaid = historyAmountPaid
     })
     overhaul_career_saveSystem.saveCurrent(nil, {force = true})
     guihooks.trigger('toastrMsg', {type="success", title="Property Purchased", msg="Welcome to your new garage!"})
@@ -422,18 +426,20 @@ function purchase.new(inputs)
     local effectivePrice = negotiatedPrice or listedPrice
     local totalPrice = effectivePrice + calculateClosingFee(effectivePrice) + calculateAnnualPropertyTax(effectivePrice)
 
-    local success, financed = false, false
+    local success, financed, historyAmountPaid = false, false, nil
     if useFinancing and overhaul_career_garage_property_propertyMortgage.isMortgageAvailable() then
       success = purchaseGarageWithFinancing(inputs.state.garageToPurchase, effectivePrice, selectedTerm)
       financed = success
     else
+      historyAmountPaid = totalPrice
       local price = { money = { amount = totalPrice, canBeNegative = false } }
       success = overhaul_career_economy_payment.pay(price, require("overhaul/lib/finance/metadata").tag({ label = "Purchased " .. inputs.state.garageToPurchase.name }, "purchase", {locationId = inputs.state.garageToPurchase.id, locationName = inputs.state.garageToPurchase.name, vehicleRelated = false}))
     end
     if success then
       inputs.parts.ownership.addPurchasedGarage(inputs.state.garageToPurchase.id, {
         type = financed and "finance" or "purchase",
-        amountPaid = effectivePrice
+        amountPaid = effectivePrice,
+        historyAmountPaid = historyAmountPaid
       })
       if negotiatedPrice then
         inputs.parts.ownership.clearFrozenPrice(inputs.state.garageToPurchase.id)

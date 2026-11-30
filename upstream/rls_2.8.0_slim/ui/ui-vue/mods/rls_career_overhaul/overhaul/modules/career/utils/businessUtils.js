@@ -1,3 +1,7 @@
+// RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul ; additional permission: licenses/RLS-BeamNG-Permission.txt
+// Copyright (C) RLS Modding
+// SPDX-License-Identifier: AGPL-3.0-only
+
 export const formatCurrency = (amount) => {
   if (amount === null || amount === undefined) return '$0'
   const num = Math.abs(amount)
@@ -11,7 +15,16 @@ export const formatCurrency = (amount) => {
 // the glyph, so callers add moneySign(). formatCurrency above keeps its "$" for the phone tuning shop.
 export const moneySign = (amount) => (Number(amount) < 0 ? '-' : '')
 
-export const formatMoneyCompact = (amount) => {
+export const formatMoneyCompact = (amount, options) => {
+  if (options) {
+    const num = Math.abs(Number(amount) || 0)
+    if (num < options.minimumCompact) return num.toLocaleString(options.locale, { maximumFractionDigits: 2 })
+    // Keep the familiar suffixes while localizing digits and decimal separators.
+    const parts = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: options.maximumFractionDigits }).formatToParts(num)
+    const suffix = parts.find(part => part.type === "compact")?.value || ""
+    const numeric = Number(parts.filter(part => ["integer", "decimal", "fraction"].includes(part.type)).map(part => part.value).join(""))
+    return new Intl.NumberFormat(options.locale, { maximumFractionDigits: options.maximumFractionDigits }).format(numeric) + suffix.replace("K", "k")
+  }
   const num = Math.abs(Number(amount) || 0)
   if (num >= 1000000) return (num / 1000000).toFixed(2) + 'M'
   if (num >= 1000) return (num / 1000).toFixed(1) + 'k'

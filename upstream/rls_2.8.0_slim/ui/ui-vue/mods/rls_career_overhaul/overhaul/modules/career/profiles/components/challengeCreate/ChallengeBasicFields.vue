@@ -1,3 +1,7 @@
+<!-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul ; additional permission: licenses/RLS-BeamNG-Permission.txt
+     Copyright (C) RLS Modding
+     SPDX-License-Identifier: AGPL-3.0-only -->
+
 <template>
   <div class="ccm-basic-section">
     <div class="ccm-grid2">
@@ -28,7 +32,7 @@
             <div
               v-if="difficultyOpen"
               v-bng-scoped-nav="{ activateOnMount: true, trapPolicy: 'always', autoFocusDelay: 0, canDeactivate: () => (emit('closeDifficulty'), false) }"
-              class="ccm-difficulty-content"
+              class="rls-house menu-list scroll ccm-difficulty-content"
               :style="difficultyStyle"
               @click.stop
               @mousedown.stop
@@ -36,7 +40,7 @@
               <div
                 v-for="diff in difficultyOptions"
                 :key="diff"
-                class="ccm-difficulty-option"
+                class="menu-item ccm-difficulty-option"
                 :class="{ 'ccm-difficulty-selected': diff === difficulty }"
                 role="button"
                 tabindex="0"
@@ -67,13 +71,13 @@
             <div
               v-if="mapOpen"
               v-bng-scoped-nav="{ activateOnMount: true, trapPolicy: 'always', autoFocusDelay: 0, canDeactivate: () => (emit('closeMap'), false) }"
-              class="ccm-map-content"
+              class="rls-house menu-list scroll ccm-map-content"
               :style="mapStyle"
               @click.stop
               @mousedown.stop
             >
               <div
-                class="ccm-map-option"
+                class="menu-item ccm-map-option"
                 :class="{ 'ccm-map-selected': mapId === null }"
                 role="button"
                 tabindex="0"
@@ -88,7 +92,7 @@
               <div
                 v-for="map in mapOptions"
                 :key="map.id"
-                class="ccm-map-option"
+                class="menu-item ccm-map-option"
                 :class="{ 'ccm-map-selected': map.id === mapId }"
                 role="button"
                 tabindex="0"
@@ -149,11 +153,12 @@ const descriptionModel = computed({ get: () => props.description, set: value => 
 </script>
 
 <style scoped lang="scss">
+@use "@/styles/rls_career_overhaul/modules/career/styles/rlsHouse.scss" as *;
+
 .ccm-basic-section {
-  background: rgba(30, 41, 59, 0.4);
-  border: 1px solid rgba(100, 116, 139, 0.3);
-  border-radius: 10px;
-  padding: 0.75em;
+  padding: var(--inset);
+  border-radius: var(--radius-panel);
+  background: var(--panel);
   display: flex;
   flex-direction: column;
   gap: 0.75em;
@@ -163,133 +168,69 @@ const descriptionModel = computed({ get: () => props.description, set: value => 
   resize: vertical;
 }
 
-.ccm-difficulty-dropdown {
-  position: relative;
-}
-
-.ccm-difficulty-trigger {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  background: rgba(30, 41, 59, 0.6);
-  border: 1px solid rgba(100, 116, 139, 0.35);
-  color: #e2e8f0;
-  border-radius: 10px;
-  padding: 0.6em 0.75em;
-  cursor: pointer;
-  transition: all 0.2s ease;
-  font-size: inherit;
-}
-
-.ccm-difficulty-trigger:hover {
-  background: rgba(30, 41, 59, 0.8);
-  border-color: rgba(100, 116, 139, 0.5);
-}
-
-.ccm-difficulty-chevron {
-  opacity: 0.8;
-  font-size: 0.9em;
-}
-
-.ccm-difficulty-content {
-  position: fixed;
-  background: rgba(15, 23, 42, 0.98);
-  border: 1px solid rgba(71, 85, 105, 0.6);
-  border-radius: 8px;
-  padding: 0.25em;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
-  max-height: 12.5em;
-  overflow: auto;
-  z-index: 3001;
-  font-size: inherit;
-}
-
-.ccm-difficulty-option {
-  padding: 0.5em;
-  border-radius: 6px;
-  cursor: pointer;
-  color: #fff;
-  transition: background 0.2s ease;
-  font-size: inherit;
-}
-
-.ccm-difficulty-option:hover,
-.ccm-difficulty-option:focus {
-  background: rgba(30, 41, 59, 0.6);
-  outline: none;
-}
-
-.ccm-difficulty-option.ccm-difficulty-selected {
-  background: rgba(59, 130, 246, 0.2);
-  color: #60a5fa;
-}
-
+.ccm-difficulty-dropdown,
 .ccm-map-dropdown {
   position: relative;
 }
 
+.ccm-difficulty-trigger,
 .ccm-map-trigger {
+  appearance: none;
   width: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  background: rgba(30, 41, 59, 0.6);
-  border: 1px solid rgba(100, 116, 139, 0.35);
-  color: #e2e8f0;
-  border-radius: 10px;
-  padding: 0.6em 0.75em;
+  gap: 0.6em;
+  margin: 0;
+  padding: 0.72em 0.8em 0.5em;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: rgba(0, 0, 0, 0.3);
+  color: #fff;
+  font: inherit;
+  font-weight: 400;
+  line-height: 1.2;
+  text-align: left;
   cursor: pointer;
-  transition: all 0.2s ease;
-  font-size: inherit;
+  &:hover {
+    background: var(--panel-2);
+  }
+  &:focus {
+    outline: none;
+  }
+  &.focus-visible {
+    box-shadow: var(--focus);
+  }
+  &.focus-visible::before {
+    display: none !important;
+  }
 }
 
-.ccm-map-trigger:hover {
-  background: rgba(30, 41, 59, 0.8);
-  border-color: rgba(100, 116, 139, 0.5);
-}
-
+.ccm-difficulty-chevron,
 .ccm-map-chevron {
-  opacity: 0.8;
+  color: var(--faint);
   font-size: 0.9em;
 }
 
+.ccm-difficulty-content,
 .ccm-map-content {
   position: fixed;
-  background: rgba(15, 23, 42, 0.98);
-  border: 1px solid rgba(71, 85, 105, 0.6);
-  border-radius: 8px;
-  padding: 0.25em;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+  // The shared menu owns colours, spacing, scrolling and focus; only teleport geometry differs.
+  inset: auto;
+  min-width: 0;
   max-height: 12.5em;
-  overflow: auto;
   z-index: 3001;
   font-size: inherit;
 }
 
-.ccm-map-option {
-  padding: 0.5em;
-  border-radius: 6px;
-  cursor: pointer;
-  color: #fff;
-  transition: background 0.2s ease;
-  font-size: inherit;
-}
-
-.ccm-map-option:hover,
-.ccm-map-option:focus {
-  background: rgba(30, 41, 59, 0.6);
-  outline: none;
-}
-
+.ccm-difficulty-option.ccm-difficulty-selected,
 .ccm-map-option.ccm-map-selected {
-  background: rgba(59, 130, 246, 0.2);
-  color: #60a5fa;
+  color: var(--accent-soft);
 }
 
 .ccm-map-sep {
   height: 1px;
-  background: rgba(71, 85, 105, 0.5);
-  margin: 0.25em 0;
+  margin: 0.25em 0.35em;
+  background: rgba(255, 255, 255, 0.1);
 }
 </style>

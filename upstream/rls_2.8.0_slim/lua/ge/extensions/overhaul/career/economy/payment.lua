@@ -1,6 +1,9 @@
 -- This Source Code Form is subject to the terms of the bCDDL, v. 1.1.
 -- If a copy of the bCDDL was not distributed with this
 -- file, You can obtain one at http://beamng.com/bCDDL-1.1.txt
+
+-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul
+-- RLS modifications: Copyright (C) RLS Modding
 -- Fork of stock lua/ge/extensions/career/modules/payment.lua (BeamNG 0.40).
 -- Career payments: canPay, pay, reward and the payout composition used by jobs and shifts.
 -- Keeps the stock layout on purpose so it still diffs against stock.
@@ -109,7 +112,8 @@ local function pay(price, reason, accountId, onRecorded)
   return true
 end
 
-local function reward(price, reason, fullReward, accountId)
+-- Wallet onRecorded runs after money/XP mutation, before attribute hooks; caller owns receipt persistence.
+local function reward(price, reason, fullReward, accountId, onRecorded)
   if accountId and overhaul_career_economy_bank then
     reason = reason or {}
     return overhaul_career_economy_bank.rewardToAccount(price, accountId, reason.label, reason.description,
@@ -120,7 +124,11 @@ local function reward(price, reason, fullReward, accountId)
   for currency, info in pairs(price) do
     change[currency] = info.amount
   end
-  overhaul_career_economy_playerAttributes.addAttributes(change, reason, fullReward)
+  if onRecorded ~= nil then
+    overhaul_career_economy_playerAttributes.addAttributes(change, reason, fullReward, onRecorded)
+  else
+    overhaul_career_economy_playerAttributes.addAttributes(change, reason, fullReward)
+  end
   return true
 end
 

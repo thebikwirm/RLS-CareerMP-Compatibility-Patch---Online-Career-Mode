@@ -103,7 +103,7 @@
               <template v-if="summary.detailledList.length <= 1 || cargoOverviewStore.detailedDropOff">
                 <div v-for="result in summary.detailledList" class="grid-row grid">
                   <h2 v-if="summary.detailledList.length > 1" class="delivery-group-name">{{ result.label }}</h2>
-                  <div class="label primary">{{ $t('ui.career.cargoDropOff.basePay') }}</div>
+                  <div class="label primary">{{ $translate.instant('ui.career.cargoDropOff.basePay') }}</div>
                   <div class="rewards primary"><RewardValues :rewards="result.rewards" /></div>
                   <div class="grid-wrapper wide">
                     <div v-for="breakdown in result.breakdown" class="grid">
@@ -115,7 +115,7 @@
               </template>
               <template v-else>
                 <div class="grid-row grid" v-if="summary.simpleBreakdown.base.length">
-                  <div class="label primary">{{ $t('ui.career.cargoDropOff.basePay') }}</div>
+                  <div class="label primary">{{ $translate.instant('ui.career.cargoDropOff.basePay') }}</div>
                   <div class="rewards primary"><RewardValues :rewards="summary.simpleBreakdown.base" /></div>
                 </div>
                 <div class="grid-row grid" v-if="summary.simpleBreakdown.bonus.length">
@@ -132,11 +132,11 @@
                 </div>
               </template>
               <div class="grid-row grid" v-if="demandInfo">
-                <div class="label primary">{{ $t('ui.career.cargoDropOff.includedDemand', { percent: demandInfo.pct }) }}</div>
+                <div class="label primary">{{ $translate.instant('ui.career.cargoDropOff.includedDemand', { percent: demandInfo.pct }) }}</div>
                 <div class="rewards primary demand-bonus"><BngUnit :money="demandInfo.bonusMoney" /></div>
               </div>
               <div class="grid-row grid summary">
-                <div class="label primary">{{ $t('ui.career.cargoDropOff.appliedRewards') }}</div>
+                <div class="label primary">{{ $translate.instant('ui.career.cargoDropOff.appliedRewards') }}</div>
                 <div class="rewards primary"><RewardValues :rewards="summary.total.rewards" /></div>
               </div>
             </div>
@@ -161,7 +161,7 @@
               <div v-else class="total-bar">
                 <BngProgressBar
                   class="stat-progress-bar"
-                  :headerLeft="$t(reward.animationData.name)"
+                  :headerLeft="$translate.instant(reward.animationData.name)"
                   :headerRight="reward.animationData.levelLabel"
                   :value="~~reward.animationData.displayValue"
                   :old-value="~~reward.animationData.displayValueBefore"
@@ -203,7 +203,9 @@
 import { createCargoRewardLevels } from './createCargoRewardLevels.js'
 import { reportUiFailure } from "../utils/safeLua"
 
-import { $translate } from "@/services/translation"
+import { $translate as gameTranslate } from "@/services/translation"
+import { createDeliveryTranslator } from "../utils/deliveryTranslations.js"
+const $translate = createDeliveryTranslator(gameTranslate)
 import { useRouteReady } from "@/services/routeReadiness"
 import { BngProgressBar, BngBinding, BngUnit, BngIcon, icons } from "@/common/components/base"
 import { HouseButton, HouseSlider, HouseSwitch } from "../components/house/index.js"

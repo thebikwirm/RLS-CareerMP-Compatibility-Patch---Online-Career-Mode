@@ -1,3 +1,7 @@
+<!-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul ; additional permission: licenses/RLS-BeamNG-Permission.txt
+     Copyright (C) RLS Modding
+     SPDX-License-Identifier: AGPL-3.0-only -->
+
 <template>
   <teleport to="body">
     <div
@@ -5,10 +9,10 @@
       class="ccm-multiselect-overlay" data-focus-host
       @click.stop="emit('close')"
       @mousedown.stop>
-      <div class="ccm-multiselect-modal" @click.stop @mousedown.stop>
+      <div class="rls-house ccm-multiselect-modal" @click.stop @mousedown.stop>
         <div class="ccm-multiselect-header">
           <div class="ccm-multiselect-title">{{ variableLabel || 'Select Items' }}</div>
-          <button class="ccm-multiselect-close" @click.stop="emit('close')" @mousedown.stop>×</button>
+          <HouseButton aria-label="Close" class="ccm-multiselect-close" @click.stop="emit('close')" @mousedown.stop>×</HouseButton>
         </div>
         <div class="ccm-multiselect-body">
           <div v-if="selectedIds.length > 0" class="ccm-multiselect-selected-section">
@@ -18,14 +22,14 @@
             <div class="ccm-multiselect-selected-list">
               <div v-for="itemId in selectedIds" :key="itemId" class="ccm-multiselect-selected-item">
                 <span>{{ itemName(itemId) }}</span>
-                <button
+                <HouseButton
                   class="ccm-multiselect-remove"
                   type="button"
                   @click.stop="emit('remove', itemId)"
                   @mousedown.stop
                 >
                   ×
-                </button>
+                </HouseButton>
               </div>
             </div>
           </div>
@@ -61,7 +65,7 @@
           </div>
         </div>
         <div class="ccm-multiselect-footer">
-          <button class="ccm-multiselect-save" @click.stop="emit('close')" @mousedown.stop>Done</button>
+          <HouseButton bng-scoped-nav-autofocus class="ccm-multiselect-save" variant="primary" @click.stop="emit('close')" @mousedown.stop>Done</HouseButton>
         </div>
       </div>
     </div>
@@ -72,6 +76,7 @@
 // The multiselect picker, teleported to body. The parent decides which variable is open and owns its values.
 // The checkbox list writes the whole selection back through update:selected. The selection stays raw (it may
 // be undefined before the first edit), because the checkbox's v-model needs that exact value.
+import HouseButton from '../../../components/house/HouseButton.vue'
 import { computed } from 'vue'
 import { BngIcon, icons } from '@/common/components/base'
 import { vBngScopedNav, vBngTextInput } from '@/common/directives'
@@ -91,10 +96,13 @@ const queryModel = computed({ get: () => props.query, set: value => emit('update
 </script>
 
 <style scoped lang="scss">
+@use "@/styles/modules/mixins" as *;
+@use "@/styles/rls_career_overhaul/modules/career/styles/rlsHouse.scss" as *;
+
 .ccm-multiselect-overlay {
   position: fixed;
   inset: 0;
-  background: radial-gradient(ellipse at center, rgba(2, 8, 23, 0.6), rgba(2, 8, 23, 0.75));
+  background: rgba(0, 0, 0, 0.55);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -104,9 +112,9 @@ const queryModel = computed({ get: () => props.query, set: value => emit('update
 .ccm-multiselect-modal {
   width: min(42em, 90vw);
   max-width: calc(100vw - 2em);
-  background: rgba(15, 23, 42, 0.98);
-  border: 1px solid rgba(71, 85, 105, 0.6);
-  border-radius: 14px;
+  background: #1a1a1c;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
   box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6);
   color: #fff;
   font-size: calc-ui-rem();
@@ -120,31 +128,12 @@ const queryModel = computed({ get: () => props.query, set: value => emit('update
   align-items: center;
   justify-content: space-between;
   padding: 1em 1.5em;
-  border-bottom: 1px solid rgba(71, 85, 105, 0.6);
+  border-bottom: 1px solid var(--line);
 }
 
 .ccm-multiselect-title {
   font-weight: 600;
   font-size: 1.05em;
-}
-
-.ccm-multiselect-close {
-  background: transparent;
-  border: 0;
-  color: #94a3b8;
-  font-size: 1.25em;
-  cursor: pointer;
-  padding: 0;
-  width: 1.5em;
-  height: 1.5em;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  line-height: 1;
-}
-
-.ccm-multiselect-close:hover {
-  color: #e2e8f0;
 }
 
 .ccm-multiselect-body {
@@ -157,16 +146,16 @@ const queryModel = computed({ get: () => props.query, set: value => emit('update
 }
 
 .ccm-multiselect-selected-section {
-  background: rgba(59, 130, 246, 0.08);
-  border: 1px solid rgba(59, 130, 246, 0.25);
-  border-radius: 8px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
   padding: 0.75em;
 }
 
 .ccm-multiselect-selected-title {
   font-weight: 600;
   margin-bottom: 0.5em;
-  color: #3b82f6;
+  color: var(--accent);
 }
 
 .ccm-multiselect-selected-list {
@@ -176,33 +165,14 @@ const queryModel = computed({ get: () => props.query, set: value => emit('update
 }
 
 .ccm-multiselect-selected-item {
-  background: rgba(59, 130, 246, 0.15);
-  border: 1px solid rgba(59, 130, 246, 0.3);
+  background: var(--panel);
+  border: 1px solid var(--line);
   border-radius: 6px;
   padding: 0.25em 0.5em;
   display: flex;
   align-items: center;
   gap: 0.5em;
   font-size: 0.85em;
-}
-
-.ccm-multiselect-remove {
-  background: transparent;
-  border: 0;
-  color: #ef4444;
-  cursor: pointer;
-  font-size: 1em;
-  padding: 0;
-  width: 1em;
-  height: 1em;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 2px;
-}
-
-.ccm-multiselect-remove:hover {
-  background: rgba(239, 68, 68, 0.2);
 }
 
 .ccm-multiselect-field {
@@ -212,10 +182,10 @@ const queryModel = computed({ get: () => props.query, set: value => emit('update
 }
 
 .ccm-multiselect-input {
-  background: rgba(30, 41, 59, 0.6);
-  border: 1px solid rgba(100, 116, 139, 0.35);
+  background: var(--panel);
+  border: 1px solid var(--line);
   color: #fff;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   padding: 0.5em;
   font-size: inherit;
 }
@@ -228,7 +198,7 @@ const queryModel = computed({ get: () => props.query, set: value => emit('update
   overflow: auto;
   padding-right: 0.25em;
   scrollbar-width: thin;
-  scrollbar-color: rgba(100, 116, 139, 0.5) transparent;
+  scrollbar-color: var(--line) transparent;
 }
 
 .ccm-multiselect-list::-webkit-scrollbar {
@@ -241,12 +211,12 @@ const queryModel = computed({ get: () => props.query, set: value => emit('update
 }
 
 .ccm-multiselect-list::-webkit-scrollbar-thumb {
-  background: rgba(100, 116, 139, 0.5);
+  background: var(--line);
   border-radius: 4px;
 }
 
 .ccm-multiselect-list::-webkit-scrollbar-thumb:hover {
-  background: rgba(100, 116, 139, 0.7);
+  background: var(--line);
 }
 
 .ccm-multiselect-row {
@@ -261,19 +231,19 @@ const queryModel = computed({ get: () => props.query, set: value => emit('update
   cursor: pointer;
   padding: 0.5em;
   border-radius: 6px;
-  transition: background 0.2s ease;
+
   width: 100%;
 }
 
 .ccm-multiselect-label:hover {
-  background: rgba(100, 116, 139, 0.1);
+  background: var(--line);
 }
 
 .ccm-multiselect-checkbox {
   width: 1.125em;
   height: 1.125em;
   cursor: pointer;
-  accent-color: #3b82f6;
+  accent-color: var(--accent);
 }
 
 .ccm-multiselect-info {
@@ -285,23 +255,23 @@ const queryModel = computed({ get: () => props.query, set: value => emit('update
 
 .ccm-multiselect-name {
   font-weight: 500;
-  color: #e2e8f0;
+  color: #fff;
 }
 
 .ccm-multiselect-details {
   display: flex;
   gap: 0.75em;
   font-size: 0.8em;
-  color: #94a3b8;
+  color: var(--faint);
 }
 
 .ccm-multiselect-price {
-  color: #22c55e;
+  color: var(--ok);
   font-weight: 500;
 }
 
 .ccm-multiselect-capacity {
-  color: #8b5cf6;
+  color: var(--muted);
 }
 
 .ccm-multiselect-category {
@@ -310,7 +280,7 @@ const queryModel = computed({ get: () => props.query, set: value => emit('update
 
 .ccm-multiselect-starter {
   background: rgba(34, 197, 94, 0.2);
-  color: #22c55e;
+  color: var(--ok);
   padding: 0.1em 0.4em;
   border-radius: 4px;
   font-size: 0.75em;
@@ -321,22 +291,8 @@ const queryModel = computed({ get: () => props.query, set: value => emit('update
   display: flex;
   gap: 0.5em;
   padding: 1em 1.5em;
-  border-top: 1px solid rgba(71, 85, 105, 0.6);
+  border-top: 1px solid var(--line);
   justify-content: flex-end;
-}
-
-.ccm-multiselect-save {
-  background: linear-gradient(90deg, #2563eb, #1d4ed8);
-  border: 0;
-  color: #fff;
-  padding: 0.6em 1em;
-  border-radius: 8px;
-  cursor: pointer;
-  font-size: inherit;
-}
-
-.ccm-multiselect-save:hover {
-  opacity: 0.9;
 }
 
 /* Game currency glyph before amounts; inherits colour/size. */
@@ -344,4 +300,9 @@ const queryModel = computed({ get: () => props.query, set: value => emit('update
   margin-right: 0.1em;
   transform: translateY(0.08em);
 }
+
+
+.ccm-multiselect-input, .ccm-multiselect-checkbox { @include house-focus; }
+.ccm-multiselect-remove, .ccm-multiselect-close { padding: 0.4em; }
+.ccm-multiselect-body { min-height: 0; }
 </style>

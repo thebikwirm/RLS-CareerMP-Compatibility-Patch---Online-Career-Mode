@@ -20,6 +20,14 @@ constants.saveRelativePath = "/career/rls_career/enginePackages.json"
 constants.thumbnailRelativeDir = "/career/rls_career/enginePackages/"
 constants.thumbnailCaptureVersion = 6
 constants.CONDITION_REQUEST_TIMEOUT_S = 15
+-- A failed swap's respawn waits this long for the rebuilt car's damage and pose restore. The restore's
+-- own bounded waits add up to about 75 seconds of unpaused time, so this leaves some headroom.
+constants.ROLLBACK_RESTORE_WAIT_S = 90
+-- How long a rollback respawn may take to answer (its damage capture alone times out after 5 seconds), how often
+-- it is tried, and the pause before each retry.
+constants.ROLLBACK_RESPAWN_REPLY_S = 30
+constants.ROLLBACK_RESPAWN_ATTEMPTS = 3
+constants.ROLLBACK_RESPAWN_RETRY_S = 1
 
 -- State ------------------------------------------------------------------------------------------
 
@@ -760,6 +768,20 @@ end
 
 -- Vehicle changes ----------------------------------------------------------------------------------------
 
+-- Read the live hardware without capturing a package or changing part ownership.
+local function getInstalledEngineRecipe(inventoryId)
+  inventoryId = tonumber(inventoryId)
+  if not inventoryId then return nil, "The raced vehicle is unavailable." end
+  local vehicle = overhaul_career_garage_inventory.getVehicles()[inventoryId]
+  local runtimeData = libraries.capture.getRuntimeVehicleData(inventoryId)
+  local anchor = runtimeData and runtimeData.config and libraries.capture.resolveEngineCaptureAnchor(runtimeData.config.partsTree, runtimeData.ioCtx)
+  if not vehicle or not anchor then return nil, "The raced engine hardware could not be identified." end
+  local tree, reason = libraries.capture.makePackageTree(anchor.node, inventoryId)
+  if not tree then return nil, reason end
+  return libraries.recipes.getRecipeFromPackage({createdModel = vehicle.model, rootSlotName = anchor.slotName,
+    rootPath = anchor.path, tree = tree})
+end
+
 -- Re-reads an installed package's tuning and certification after the vehicle changed, or drops the link when the engine no longer matches the package.
 local function refreshInstalledPackage(inventoryId, refreshTree)
   local package = libraries.capture.findPackageForInventory(inventoryId)
@@ -1030,6 +1052,7 @@ M.getConditionedRecipeValue = function(recipe, metadata, existingIoCtx)
   return libraries.recipes.getRecipeValue(recipe, existingIoCtx, metadata or {})
 end
 M.getInstalledRecipeAndValue = libraries.recipes.getInstalledRecipeAndValue
+M.getInstalledEngineRecipe = getInstalledEngineRecipe
 M.consumeStoredPersonalPackage = libraries.recipes.consumeStoredPersonalPackage
 M.cloneFreshBusinessPackageFromRecipe = libraries.recipes.cloneFreshBusinessPackageFromRecipe
 M.transferBusinessPackageToPersonal = libraries.recipes.transferBusinessPackageToPersonal

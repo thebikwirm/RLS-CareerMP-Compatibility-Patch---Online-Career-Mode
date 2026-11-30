@@ -6,6 +6,7 @@ local constants = {
   FADE_DURATION_S = 0.35,
   ENTRY_RETRIGGER_COOLDOWN_S = 4.0,
   LIVE_STATUS_INTERVAL_S = 1.0,
+  HUD_UPDATE_INTERVAL_S = 0.25,
   -- Accept the AI's natural stop; teleport only after transit is detected stuck.
   LOT_ARRIVE_DISTANCE_M = 2.0,
   LOT_ARRIVE_SPEED_MPS = 0.35,

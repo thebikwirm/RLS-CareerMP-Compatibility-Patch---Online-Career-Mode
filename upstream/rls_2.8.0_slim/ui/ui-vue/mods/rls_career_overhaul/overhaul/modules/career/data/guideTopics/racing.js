@@ -1,3 +1,7 @@
+// RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul ; additional permission: licenses/RLS-BeamNG-Permission.txt
+// Copyright (C) RLS Modding
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Private racing walkthroughs retain the guide's topic order.
 export const racingTopics = [
   {
@@ -166,7 +170,7 @@ export const racingTopics = [
         body: [
           'Your headquarters is the business: Racing Computer, vehicle bay, team bank account, fleet garage, and sanctioned races tied to the facility.',
           'Computer tabs are "Home", "Goals", "Vehicles", "Inventory", "Race", "Drivers", and "Finances". Goals, skill trees, parts work, and full race booking live on the computer.',
-          'The "Racing Team" phone app is optional — not the hub. Unlock it with the "Shop App" skill in Team Ops (after "Laptop"). Until then the app shows "Unlock skill to use this app".',
+          'The "Racing Team" phone app is optional — not the hub. Unlock it with the "Shop App" skill in Team Ops (after "Laptop"). Until then the app is locked and names that skill.',
           'Phone tabs cover a subset: "Home" (scheduled races, sponsorship, finances widgets), "Races", "Drivers", and "Vehicles". Handy for a quick check or to spectate away from the desk; most management stays on the computer.',
           '"Laptop" adds a second Racing Computer in the vehicle bay. "Pit Fuel" lets you refuel fleet cars from the shop and bill the team account.',
         ],

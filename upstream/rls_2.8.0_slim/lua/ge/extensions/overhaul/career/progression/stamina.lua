@@ -1,3 +1,10 @@
+-- This Source Code Form is subject to the terms of the bCDDL, v. 1.1.
+-- If a copy of the bCDDL was not distributed with this
+-- file, You can obtain one at http://beamng.com/bCDDL-1.1.txt
+
+-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul
+-- RLS modifications: Copyright (C) RLS Modding
+
 -- Stamina training: walking while the career is active earns stamina XP per meter.
 -- The stamina level also scales the walk speed and jump of the player's controller; the scaled values are sent only when they change.
 local M = {}
@@ -116,6 +123,16 @@ local function applyMovementMultipliers(speedMultiplier, jumpMultiplier)
   state.lastAppliedVehId = vehId
   state.lastAppliedMultiplier = speedMultiplier
   state.lastAppliedJumpMultiplier = jumpMultiplier
+end
+
+-- A vehicle ID survives controller replacement. Only the ready notification proves
+-- the new controller can receive settings; reset/spawn hooks can run too early.
+local function onPlayerControllerReady(vehId)
+  local player = getPlayerVehicle(0)
+  if not overhaul_career_career.isActive() or not player or player:getID() ~= vehId then return end
+  state.lastAppliedVehId = nil
+  local level = getStaminaLevel()
+  applyMovementMultipliers(getSpeedMultiplierForLevel(level), getJumpMultiplierForLevel(level))
 end
 
 -- Grants whole XP from the pending meters. The difficulty mode scales the grant before it is applied.
@@ -238,7 +255,10 @@ local function onExtensionLoaded()
   overhaul_shell_patches.registerFields(PATCH_ID, function() return rawget(_G, 'spawn') end, {
     safeTeleport = function(original)
       return function(veh, ...)
-        if veh then resetPlayerTracking(veh:getID()) end
+        local vehicleType = type(veh)
+        if (vehicleType == 'table' or vehicleType == 'userdata') and type(veh.getID) == 'function' then
+          resetPlayerTracking(veh:getID())
+        end
         return original(veh, ...)
       end
     end,
@@ -255,6 +275,7 @@ M.onClientEndMission = onClientStartMission
 M.onExtensionLoaded = onExtensionLoaded
 M.onExtensionUnloaded = onExtensionUnloaded
 M.noteWalkingMotion = noteWalkingMotion
+M.onPlayerControllerReady = onPlayerControllerReady
 M.onOverhaulPlayerPositionReset = resetPlayerTracking
 M.onVehicleResetted = resetPlayerTracking
 M.onVehicleSwitched = resetWalkTracking

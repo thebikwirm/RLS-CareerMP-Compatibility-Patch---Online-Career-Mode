@@ -1,7 +1,13 @@
+<!-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul ; additional permission: licenses/RLS-BeamNG-Permission.txt
+     Copyright (C) RLS Modding
+     SPDX-License-Identifier: AGPL-3.0-only -->
+
 <template>
   <div ref="auctionRoot" class="rls-house auction-overlay-layout ua-overlay-root" :aria-busy="busy"
     :inert="inputSuspended ? true : undefined" :bng-uinav-suppressed="inputSuspended || controllerWalking ? '' : undefined"
     v-bng-scoped-nav="navScope">
+    <AuctionStrip v-if="controllerWalking && !isEntryPrompt && !state.counterPromptActive"
+      :lot="activeLot" :state="state" :music-state="musicState" :busy="busy" @bid="bid(250)" @music-command="musicCommand" @leave="leaveAuction" can-restore :back-binding="controllerBackBinding" hold-to-restore @restore="interactWithAuction" />
     <AuctionEntryPrompt
       v-if="isEntryPrompt"
       :message="entryPromptStatus"
@@ -26,6 +32,7 @@
       @close="command('cancelCounterPrompt', true)" />
     <div
       v-if="!isEntryPrompt"
+      v-show="!controllerWalking"
       class="ua-vault-session-stack auction-overlay"
       :inert="state.counterPromptActive ? true : undefined"
       :bng-no-child-nav="state.counterPromptActive ? 'true' : null"
@@ -59,7 +66,7 @@
           ><div class="ua-stat-sep"></div>
           <div class="ua-stat-item"
             ><span class="ua-stat-k">Balance</span
-            ><span class="ua-stat-v">${{ formatCurrency(state.playerBalance) }}</span></div
+            ><span class="ua-stat-v">${{ formatCurrency(state.playerBalance, 2) }}</span></div
           >
           <template v-if="showMainAuctionPanel && activeLot"
             ><div class="ua-stat-sep"></div
@@ -171,14 +178,14 @@
                 bng-nav-item
                 v-bng-ui-nav-focus
                 v-bng-on-ui-nav:ok.asMouse.focusRequired
-                v-for="amount in [250, 500, 1000, 5000]"
+                v-for="amount in bidAmounts"
                 :key="amount"
                 class="ua-btn ua-btn-bid"
                 :disabled="!canAffordBid(amount) || busy"
                 :bng-no-nav="!canAffordBid(amount) || busy ? 'true' : null"
                 @click="bid(amount)"
-                ><span class="ua-btn-increment">+${{ formatCurrency(amount) }}</span
-                ><span class="ua-btn-total">${{ formatCurrency((activeLot.currentBid || 0) + amount) }}</span></button
+                ><span class="ua-btn-increment">+${{ formatCurrency(bidIncrement(amount)) }}</span
+                ><span class="ua-btn-total">${{ formatCurrency((activeLot.currentBid || 0) + bidIncrement(amount)) }}</span></button
               >
             </div>
             <div v-if="canBid && !canAffordBid(250)" class="ua-bid-blocked"
@@ -207,6 +214,8 @@ import { BngIcon, icons } from '@/common/components/base'
 import { vBngUiNavFocus, vBngOnUiNav, vBngScopedNav, vBngUiNavScroll } from '@/common/directives'
 import AuctionMusicPlayer from '../components/AuctionMusicPlayer.vue'
 import AuctionControlBar from '../components/AuctionControlBar.vue'
+import AuctionStrip from '../components/AuctionStrip.vue'
+import { auctionCanBid, auctionCanAffordBid, auctionBidIncrement, auctionBidAmounts } from '../utils/auctionBidRules.js'
 import { refocusIfLost, useScreenEntry } from '../composables/useScreenEntryFocus'
 import { bigLengthUnit, formatOdometer, METERS_PER_MILE } from '../utils/units'
 import { useScopedNav } from '@/services/scopedNav/api'
@@ -334,8 +343,9 @@ const canRegister = computed(() => !!selectedOffer.value && state.value.canRegis
 const listingCount = computed(() => state.value.listedVehicleInventoryIds?.length ?? (state.value.listedVehicleInventoryId != null ? 1 : 0))
 const yourLots = computed(() => Array.isArray(state.value.lots) ? state.value.lots.filter(lot => lot.isPlayerListing) : [])
 const canListVehicle = row => !!row && !row.listedForAuction && !row.listingPending && !row.listBlockedReason
-const canAffordBid = amount => state.value.hasFreeGarageSlot !== false &&
-  (Number(state.value.playerBalance) || 0) >= (Number(activeLot.value?.currentBid) || 0) + amount
+const bidIncrement = amount => auctionBidIncrement(activeLot.value, amount)
+const bidAmounts = computed(() => auctionBidAmounts(activeLot.value))
+const canAffordBid = amount => auctionCanAffordBid(state.value, activeLot.value, amount)
 const command = async (name, ...args) => {
   if (isUnmounted || busy.value) return
   busy.value = true
@@ -509,6 +519,22 @@ const controllerBack = createPanelControllerBack({
   leave: () => { void leaveAuction() },
   onHoldChange: holding => { controllerHolding.value = holding },
 })
+const minimizeAuction = () => {
+  if (isEntryPrompt.value || screenClosing || isUnmounted) return
+  controllerWalking.value = true
+  releaseAuctionGamepad()
+}
+// Only lot data is event-owned here. Command preferences keep their existing
+// revision guards so a late snapshot cannot undo a newer player click.
+let liveStateRevision = 0
+const liveStateKeys = new Set(['lots', 'currentLot', 'currentLotIndex', 'activeLotIndex', 'phase'])
+const receiveAuctionState = snapshot => {
+  if (!snapshot || isUnmounted) return
+  liveStateRevision++
+  for (const key of liveStateKeys) {
+    state.value[key] = snapshot[key]
+  }
+}
 watch(isGamepad, gamepad => {
   if (!gamepad) {
     controllerBack.cancel()
@@ -611,12 +637,7 @@ const activeLot = computed(() => {
   return lots[0]
 })
 
-const canBid = computed(() => {
-  const lot = activeLot.value
-  if (!lot || lot.state !== 'active' || state.value?.phase !== 'bidding') return false
-  if (lot.highestBidder === 'player' || lot.isPlayerListing || state.value.hasFreeGarageSlot === false) return false
-  return true
-})
+const canBid = computed(() => auctionCanBid(state.value, activeLot.value))
 
 const canPayEntry = computed(() => !!state.value?.canPayEntryFee && hasEntryCapacity.value)
 
@@ -703,6 +724,7 @@ watch(
 const refresh = async () => {
   if (isUnmounted || refreshInFlight || globalThis.document?.hidden) return
   refreshInFlight = true
+  const liveRevision = liveStateRevision
   const revision = batchSizeRevision
   const preferenceRevision = musicPreferenceRevision
   const canConfirmMusicPreference = !musicPreferencesInFlight
@@ -723,10 +745,12 @@ const refresh = async () => {
       acceptedBatchSize = null
     }
     for (const key of Object.keys(state.value)) {
+      if (liveRevision !== liveStateRevision && liveStateKeys.has(key)) continue
       if (key === 'musicEnabled' && !confirmMusicPreference) continue
       if (!(key in nextState)) delete state.value[key]
     }
     for (const [key, value] of Object.entries(nextState)) {
+      if (liveRevision !== liveStateRevision && liveStateKeys.has(key)) continue
       if (key === 'musicEnabled' && !confirmMusicPreference) continue
       if (JSON.stringify(state.value[key]) !== JSON.stringify(value)) state.value[key] = value
     }
@@ -753,7 +777,7 @@ const bid = async (amount) => {
   const api = getAuctionApi()
   if (!api?.placeBid) return
   if (!canBid.value || !canAffordBid(amount)) return
-  await command('placeBid', amount)
+  await command('placeBid', bidIncrement(amount))
 }
 
 const startAuctionFromPrompt = async () => {
@@ -775,9 +799,10 @@ const isActiveLot = (lot) => {
 
 const formatBidder = (lot) => {
   if (!lot) return '-'
+  // Identity drives both the status colour and the player label.
+  if (lot.highestBidder === 'player') return 'You'
   const bidderName = `${lot?.highestBidderName || ''}`.trim()
-  if (bidderName) return bidderName
-  if (lot?.highestBidder === 'player') return 'You'
+  if (bidderName && bidderName !== 'You') return bidderName
   if (lot?.highestBidder === 'npc') return 'NPC'
   return '-'
 }
@@ -791,10 +816,10 @@ const formatMileage = (mileage) => {
   return formatOdometer(units, metres, displayValue > 0 && displayValue < 1 ? 2 : 0)
 }
 
-const formatCurrency = (amount) => {
-  const n = Number(amount)
-  if (!Number.isFinite(n) || n < 0) return '0'
-  return n.toLocaleString()
+const formatCurrency = (amount, fractionDigits) => {
+  const parsed = Number(amount)
+  const n = Number.isFinite(parsed) && parsed >= 0 ? parsed : 0
+  return n.toLocaleString(undefined, { minimumFractionDigits: fractionDigits, maximumFractionDigits: fractionDigits })
 }
 
 let isUnmounted = false
@@ -803,6 +828,8 @@ onMounted(async () => {
   retainControllerBack()
   document.addEventListener?.('ui_nav', onControllerNav, true)
   events?.on('UsedAuctionHide', hideAuctionInput)
+  events?.on('UsedAuctionState', receiveAuctionState)
+  events?.on('UsedAuctionMinimize', minimizeAuction)
   globalThis.window?.addEventListener('blur', releaseAuctionInput)
   globalThis.window?.addEventListener('focus', resumeAuctionInput)
   document.addEventListener?.('visibilitychange', auctionVisibilityChanged)
@@ -824,6 +851,8 @@ onUnmounted(() => {
   panelDrag = null
   events?.off('UsedAuctionExitRequest', leaveAuction)
   events?.off('UsedAuctionHide', hideAuctionInput)
+  events?.off('UsedAuctionState', receiveAuctionState)
+  events?.off('UsedAuctionMinimize', minimizeAuction)
   document.removeEventListener?.('ui_nav', onControllerNav, true)
   globalThis.window?.removeEventListener('blur', releaseAuctionInput)
   globalThis.window?.removeEventListener('focus', resumeAuctionInput)
@@ -838,6 +867,7 @@ onUnmounted(() => {
 </script>
 
 <style scoped lang="scss">
+@use '@/styles/rls_career_overhaul/modules/career/styles/auctionPanel.scss';
 @use '@/styles/rls_career_overhaul/modules/career/styles/overhaulFocus.scss' as *;
 @use '@/styles/rls_career_overhaul/modules/career/styles/rlsHouse.scss' as *;
 
@@ -1083,71 +1113,6 @@ onUnmounted(() => {
 .ua-vault-session-stack > .ua-panel {
   flex: 1 1 auto;
   min-height: 0;
-}
-
-.ua-panel {
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: 0.55rem;
-  padding: 0.75rem 0.85rem;
-  border-radius: 0.6rem;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  background: rgba(8, 10, 14, 0.92);
-  color: #f5f7fa;
-  box-shadow: 0 0.8rem 2.4rem rgba(0, 0, 0, 0.5);
-  pointer-events: auto;
-  overflow-x: visible;
-  overflow-y: auto;
-  // Focus and scrollIntoView keep rows clear of the pinned action footer.
-  scroll-padding-bottom: 2.8rem;
-}
-
-.ua-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-
-  user-select: none;
-  cursor: move;
-  touch-action: none;
-  padding-bottom: 0.35rem;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-  flex-shrink: 0;
-}
-
-.ua-header-left {
-  display: flex;
-  align-items: baseline;
-  gap: 0.5rem;
-}
-
-.ua-title {
-  font-size: 0.88rem;
-  font-weight: 800;
-  letter-spacing: 0.04rem;
-  text-transform: uppercase;
-}
-
-.ua-subtitle {
-  font-size: 0.7rem;
-  color: rgba(255, 255, 255, 0.4);
-}
-
-.ua-phase-badge {
-  font-size: 0.65rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.04rem;
-  padding: 0.2rem 0.55rem;
-  border-radius: 1rem;
-  background: rgba(255, 255, 255, 0.08);
-  color: rgba(255, 255, 255, 0.6);
-}
-
-.ua-phase-badge.phase-bidding {
-  background: rgba(245, 122, 30, 0.2);
-  color: #f5a623;
 }
 
 .ua-phase-badge.phase-complete {
@@ -1410,115 +1375,6 @@ onUnmounted(() => {
   flex-direction: column;
   gap: 0.45rem;
   flex-shrink: 0;
-}
-
-.ua-bid-info {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0.55rem 0.6rem;
-  border-radius: 0.45rem;
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-}
-
-.ua-bid-main {
-  display: flex;
-  flex-direction: column;
-  gap: 0.3rem;
-}
-
-.ua-bid-amount-wrap {
-  display: flex;
-  align-items: baseline;
-  gap: 0.5rem;
-}
-
-.ua-bid-amount-wrap.waiting {
-  align-items: center;
-}
-
-.ua-bid-label {
-  font-size: 0.65rem;
-  text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.45);
-  letter-spacing: 0.02rem;
-}
-
-.ua-bid-amount {
-  font-size: 1.15rem;
-  font-weight: 800;
-  letter-spacing: -0.01rem;
-}
-
-.ua-bid-leader-wrap {
-  display: flex;
-  align-items: center;
-  gap: 0.35rem;
-  font-size: 0.75rem;
-}
-
-.ua-bid-waiting-text {
-  font-size: 0.75rem;
-  color: rgba(255, 255, 255, 0.48);
-}
-
-.ua-bid-leader-indicator {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-
-.ua-bid-leader-wrap.leader-player .ua-bid-leader-indicator {
-  background: #50c878;
-  box-shadow: 0 0 5px rgba(80, 200, 120, 0.6);
-}
-
-.ua-bid-leader-wrap.leader-player .ua-bid-leader-name {
-  color: #50c878;
-  font-weight: 700;
-}
-
-.ua-bid-leader-wrap.leader-npc .ua-bid-leader-indicator {
-  background: #e85454;
-  box-shadow: 0 0 5px rgba(232, 84, 84, 0.5);
-}
-
-.ua-bid-leader-wrap.leader-npc .ua-bid-leader-name {
-  color: #e8a054;
-}
-
-.ua-timer {
-  position: relative;
-  width: 3.2rem;
-  height: 3.2rem;
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.ua-timer-ring {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-}
-
-.ua-timer-text {
-  font-size: 0.82rem;
-  font-weight: 800;
-  position: relative;
-  z-index: 1;
-}
-
-.ua-timer.timer-safe {
-  color: rgba(255, 255, 255, 0.75);
-}
-
-.ua-timer.timer-warning {
-  color: #f5c81e;
 }
 
 .ua-timer.timer-critical {

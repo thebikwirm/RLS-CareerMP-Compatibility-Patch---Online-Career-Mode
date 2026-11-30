@@ -1,3 +1,7 @@
+<!-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul ; additional permission: licenses/RLS-BeamNG-Permission.txt
+     Copyright (C) RLS Modding
+     SPDX-License-Identifier: AGPL-3.0-only -->
+
 <template>
   <div class="phone-marketplace-home">
     <div class="search-bar-wrap">
@@ -88,6 +92,7 @@ import { usePhoneMarketplaceListings } from '../../composables/usePhoneMarketpla
 import {
   avatarColour,
   avatarInitials,
+  buyMarketValue,
   marketDelta,
   mileageText,
   usePhoneMarketplaceMoney,
@@ -137,7 +142,7 @@ const feed = computed(() => {
         avatarBg: avatarColour(sellerName),
         askingText: money(asking),
         // buying: paying under estimated market is the good outcome
-        delta: marketDelta(asking, v.marketValue),
+        delta: marketDelta(asking, buyMarketValue(v)),
         canNegotiate: v.negotiationPossible !== false && !(Number(v.discountPercentage) > 0),
       }
     })

@@ -1,8 +1,11 @@
+<!-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul ; additional permission: licenses/RLS-BeamNG-Permission.txt
+     Copyright (C) RLS Modding
+     SPDX-License-Identifier: AGPL-3.0-only -->
+
 <template>
   <div class="phone-controls">
-    <header><span class="eyebrow">RLS CAREER OVERHAUL</span><h1>Controls</h1>
-      <p>Your shortcuts, on every device. Changes also appear in Options → Controls.</p>
-    </header>
+    <!-- The status bar already names the app, so the header is only the intro line. -->
+    <header><p>Your shortcuts, on every device. Changes also appear in Options → Controls.</p></header>
     <div v-if="editing" class="editor-page" bng-nav-scroll>
       <OverhaulBindingEditor :model="bindings" />
     </div>
@@ -72,9 +75,7 @@ async function openStockControls() {
 
 <style scoped>
 .phone-controls { height: 100%; display: flex; flex-direction: column; background: #0c1422; color: #f1f5f9; }
-header { padding: 22px 18px 12px; background: linear-gradient(135deg, #223855, #132237); }
-.eyebrow { font-size: 9px; font-weight: 700; letter-spacing: 1.8px; color: #93c5fd; }
-h1 { margin: 6px 0; font-size: 27px; }
+header { padding: calc(var(--phone-status-bar-height) + var(--phone-status-bar-content-gap)) 18px 12px; background: linear-gradient(135deg, #223855, #132237); }
 header p { margin: 0; font-size: 12px; line-height: 1.5; color: #c5d2e2; }
 main, .editor-page { min-height: 0; overflow-y: auto; padding: 14px; flex: 1; }
 .tools, .action-buttons { display: flex; flex-wrap: wrap; gap: 7px; }

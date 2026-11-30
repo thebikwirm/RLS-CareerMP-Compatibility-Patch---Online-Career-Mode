@@ -1,6 +1,9 @@
 -- This Source Code Form is subject to the terms of the bCDDL, v. 1.1.
 -- If a copy of the bCDDL was not distributed with this
 -- file, You can obtain one at http://beamng.com/bCDDL-1.1.txt
+
+-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul
+-- RLS modifications: Copyright (C) RLS Modding
 -- Fork of stock lua/ge/extensions/career/modules/delivery/tasklist.lua (BeamNG 0.40).
 
 -- HUD tasklist for delivery: projects cargo and vehicle offers into tasklist elements and pushes them to the UI.
@@ -237,13 +240,6 @@ local function clearTasklistForOfferId(offerId)
 end
 M.clearTasklistForOfferId = clearTasklistForOfferId
 
-local function clearAll()
-  for _, elem in pairs(tasklistElements) do
-    elem.clear = true
-  end
-end
-M.clearAll = clearAll
-
 -- Per-frame update --------------------------------------------------------------------------------
 local anyUpdated = false
 local elementsToClearById = {}
@@ -402,6 +398,15 @@ local function updateCargoTasklistElements()
   end
 end
 M.updateCargoTasklistElements = updateCargoTasklistElements
+
+function M.clearAll()
+  if not next(tasklistElements) then return end
+  for _, elem in pairs(tasklistElements) do
+    elem.clear = true
+    elem.update = false
+  end
+  updateCargoTasklistElements()
+end
 
 M.onUpdate = function(dtReal, dtSim, dtRaw)
   if employmentOwnsHudTasklist() then return end

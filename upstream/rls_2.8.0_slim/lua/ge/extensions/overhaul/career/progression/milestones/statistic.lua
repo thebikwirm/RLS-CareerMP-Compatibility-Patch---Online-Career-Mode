@@ -1,6 +1,9 @@
 -- This Source Code Form is subject to the terms of the bCDDL, v. 1.1.
 -- If a copy of the bCDDL was not distributed with this
 -- file, You can obtain one at http://beamng.com/bCDDL-1.1.txt
+
+-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul
+-- RLS modifications: Copyright (C) RLS Modding
 -- Fork of stock lua/ge/extensions/career/modules/milestones/generalMilestones/statistic.lua (BeamNG 0.40).
 -- Statistic milestones: distance, play time and other tracked statistics, each with step targets and rewards.
 -- Keeps the stock layout on purpose so it still diffs against stock.
@@ -61,7 +64,7 @@ M.onOverhaulGeneralMilestonesCollect = function(milestonesList)
       maxStep = 8,
       getValue = function() return (gameplay_statistic.metricGet("vehicle/rollover", true)  or {value=0}).value end,
       getLabel = function(step, current, target) return "ui.career.milestones.statistic.rollovers.label" end,
-      getDescription = function(step, current, target) return {txt="ui.career.milestones.statistic.rollovers.description", context={count = target}} end,
+      getDescription = function(step, current, target) return milestones.countDescription("ui.career.milestones.statistic.rollovers.descriptionOne", "ui.career.milestones.statistic.rollovers.descriptionMany", target) end,
       getProgressLabel = function(step, current, target) return {txt="ui.career.milestones.progress.count", context={current = current, target = target}} end,
       getTarget = function(step) return step == 0 and 0 or math.max(1,math.floor(math.pow(step-1,1.5))*5) end,
       getRewards = milestones.majorLinear,
@@ -77,8 +80,8 @@ M.onOverhaulGeneralMilestonesCollect = function(milestonesList)
       maxStep = 8,
       getValue = function() return (gameplay_statistic.metricGet("vehicle/airtime.time", true) or {value=0}).value  end,
       getLabel = function(step, current, target) return "ui.career.milestones.statistic.airtime.label" end,
-      getDescription = function(step, current, target) return {txt="ui.career.milestones.statistic.airtime.description", context={minutes = math.floor(target/60), seconds = target%60}} end,
-      getProgressLabel = function(step, current, target) return {txt="ui.career.milestones.statistic.airtime.progressLabel", context={currentMinutes = math.floor(current/60), currentSeconds = math.floor(current%60), targetMinutes = math.floor(target/60), targetSeconds = target%60}} end,
+      getDescription = function(step, current, target) return {txt="ui.career.milestones.statistic.airtime.descriptionTotal", context={duration = milestones.durationLabel(target)}} end,
+      getProgressLabel = function(step, current, target) return {txt="ui.career.milestones.progress.count", context={current = milestones.durationLabel(current), target = milestones.durationLabel(target)}} end,
       getTarget = function(step) return step == 0 and 0 or math.max(1,math.floor(math.pow(step,1.5)))*30 end,
       getRewards = milestones.majorLinear,
     },

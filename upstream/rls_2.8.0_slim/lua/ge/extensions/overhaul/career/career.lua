@@ -1,6 +1,9 @@
 -- This Source Code Form is subject to the terms of the bCDDL, v. 1.1.
 -- If a copy of the bCDDL was not distributed with this
 -- file, You can obtain one at http://beamng.com/bCDDL-1.1.txt
+
+-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul
+-- RLS modifications: Copyright (C) RLS Modding
 -- Fork of stock lua/ge/extensions/career/career.lua (BeamNG 0.40).
 -- Owns career session state, input restrictions, loading finalization and public entry points.
 -- Read configuration, state, helpers, start parts, lifecycle, public API and game hooks in that order.
@@ -10,7 +13,6 @@ local modIdentity = require("overhaul/lib/platform/modIdentity")
 
 -- Requires ---------------------------------------------------------------------------------------
 
-local careerContext = require("overhaul/lib/career/context")
 local capabilities = require("overhaul/lib/platform/capabilities")
 local optional = require("overhaul/lib/platform/optional")
 local uiOwners = require("overhaul/lib/ui/ownerCatalog")
@@ -18,6 +20,7 @@ local uiOwners = require("overhaul/lib/ui/ownerCatalog")
 local imgui = ui_imgui
 local startingModes = require('overhaul/career/start/startingModes')
 local transitions = require('overhaul/career/start/transitions')
+local routerTransitions = require("ge/extensions/ui/router/managers/transitionManager")
 local lifecycle = require('overhaul/lib/lifecycle/host')
 local saveSlots = require('overhaul/career/start/saveSlots')
 local profileCards = require('overhaul/career/start/profileCards')
@@ -34,6 +37,8 @@ require("overhaul/lib/save/store").registerKeys({
 local saveFile = "general.json"
 local DEBUG_SETTINGS_FILE = "settings/RLS/careerDebugSettings.json"
 local migrationLoadingScreenTag = "careerMigration"
+-- Covers the stock 8 s post-start cap, slow first mount and startup slack.
+local PLAY_HANDOFF_RECOVERY_WINDOW_S = 15
 local nodegrabberActions = {"nodegrabberGrab", "nodegrabberRender", "nodegrabberStrength", "nodegrabberAction"}
 
 local actionWhitelist = deepcopy(nodegrabberActions)
@@ -72,7 +77,9 @@ local session = {
   isNewSave = false,
   -- Loading finalization cannot depend on a vehicle-group callback for the player spawn.
   loadingIntroStarted = false,
-  playNavigationPending = false,
+  -- Router identity binds recovery to this start; splash identity owns its delayed job.
+  loadingIntroToken = nil,
+  loadingSplashToken = nil,
   startInProgress = false,
 }
 -- Pending choices belong to this instance while career/start/startingModes.lua prepares its save.
@@ -165,26 +172,47 @@ local function initAfterLevelLoad(newSave)
   extensions.hook("onOverhaulActive", true, newSave)
 end
 
-local function isProfileUiRoute(name)
-  return type(name) == "string" and name:find("^overhaul%.profiles") == 1
+local function closeAllMenus()
+  -- Admission is asynchronous: the committed route stays unchanged until Vue
+  -- acknowledges this request. A stale profile route is not a failed request.
+  local navOk, navResult = pcall(function()
+    return extensions.ui_router.navigate("play")
+  end)
+  if not navOk or (type(navResult) == "table" and navResult.result == false) then
+    log("W", "career", "navigate(play) failed: " .. dumps(navResult))
+    guihooks.trigger("ChangeState", {state = "play", params = {}})
+  end
 end
 
-local function closeAllMenus()
-  -- Loading teardown can restore the profile selector over the live world.
-  local function goPlay()
-    local navOk, navResult = pcall(function()
-      return extensions.ui_router.navigate("play")
-    end)
-    if not navOk or (type(navResult) == "table" and navResult.result == false) then
-      log("W", "career", "navigate(play) failed: " .. dumps(navResult))
-      guihooks.trigger("ChangeState", {state = "play", params = {}})
-    end
+local function retireLoadingIntroRecovery(reason)
+  if not session.loadingIntroToken then return end
+  session.loadingIntroToken = nil
+  log("I", "career", "play handoff recovery retired: " .. reason)
+end
+
+-- A newer transition owns the screen and retires this start's recovery.
+local function beforeRouteChange()
+  local token = session.loadingIntroToken
+  if token and token.transitionId ~= routerTransitions.getTransitionId() then
+    retireLoadingIntroRecovery("replacement transition")
   end
-  goPlay()
-  if isProfileUiRoute(careerContext.currentUiRouteName()) then
-    log("W", "career", "profile UI still current after navigate(play); forcing ChangeState")
-    guihooks.trigger("ChangeState", {state = "play", params = {}})
-    goPlay()
+end
+
+-- Stock commits before mount readiness; recover by cancelled identity, not route state.
+local function routeChangeCancelled(payload)
+  local token = session.loadingIntroToken
+  if not session.active or not token or type(payload) ~= "table" then return end
+  if payload.transitionId ~= token.transitionId then return end
+  retireLoadingIntroRecovery("matching cancellation")
+  if payload.toRoute and payload.toRoute.name == "play" and not routerTransitions.isTransitioning() then
+    log("I", "career", "play handoff cancelled (" .. tostring(payload.reason) .. "); retrying once")
+    closeAllMenus()
+  end
+end
+
+local function onRouteTiming(routeName)
+  if routeName == "play" and not routerTransitions.isTransitioning() then
+    retireLoadingIntroRecovery("play completed")
   end
 end
 
@@ -193,9 +221,6 @@ local function finishCareerLoadingIntro(opts)
   local firstIntro = not session.loadingIntroStarted
   if firstIntro and session.active then
     extensions.hook("onOverhaulCareerSplashRequested", false)
-  end
-  if firstIntro then
-    session.playNavigationPending = true
   end
   if server and server.fadeoutLoadingScreen then
     pcall(server.fadeoutLoadingScreen)
@@ -206,20 +231,24 @@ local function finishCareerLoadingIntro(opts)
   if opts.setCamera then
     commands.setGameCamera(true)
   end
-  if not firstIntro then
-    return
-  end
+  if not firstIntro or not session.active then return end
   session.loadingIntroStarted = true
   session.startInProgress = false
-  closeAllMenus()
+  -- Activation already exits loading synchronously. Every start hands off now;
+  -- fadeout is cosmetic and cannot own or repeat navigation.
+  local liveRoute = routerTransitions.isTransitioning() and routerTransitions.getToRoute()
+  if not (liveRoute and liveRoute.name == "play") then closeAllMenus() end
+  local transitionId = routerTransitions.getTransitionId()
+  if transitionId then
+    session.loadingIntroToken = {transitionId = transitionId, remainingSeconds = PLAY_HANDOFF_RECOVERY_WINDOW_S}
+  end
+  local splashToken = {}
+  session.loadingSplashToken = splashToken
   core_jobsystem.create(function(job)
     job.sleep(0.15)
-    session.playNavigationPending = false
-    closeAllMenus()
-    -- The job outlives the career when it is stopped during the 0.15 s sleep.
-    if session.active then
-      extensions.hook("onOverhaulCareerSplashRequested", true)
-    end
+    if not session.active or session.loadingSplashToken ~= splashToken then return end
+    session.loadingSplashToken = nil
+    extensions.hook("onOverhaulCareerSplashRequested", true)
   end)
 end
 
@@ -347,7 +376,11 @@ parts.start = startingModes.new({
   isActive = function() return session.active end,
   isStartInProgress = function() return session.startInProgress end,
   setStartInProgress = function(value) session.startInProgress = value end,
-  resetLoadingIntro = function() session.loadingIntroStarted = false end,
+  resetLoadingIntro = function()
+    session.loadingIntroStarted = false
+    retireLoadingIntroRecovery("start reset")
+    session.loadingSplashToken = nil
+  end,
   activateCareer = function(...) return parts.transitions.activateCareer(...) end,
   deactivateCareer = function(...)
     local transition = lifecycle.begin("profile", {via = "careerStart"})
@@ -365,6 +398,11 @@ parts.cards = profileCards.new({isActive = function() return session.active end,
 
 local function onUpdate(dtReal, dtSim, dtRaw)
   if not session.active then return end
+  local token = session.loadingIntroToken
+  if token then
+    token.remainingSeconds = token.remainingSeconds - (dtReal or 0)
+    if token.remainingSeconds <= 0 then retireLoadingIntroRecovery("window expired") end
+  end
   activationHealthPollTimer = activationHealthPollTimer - (dtReal or 0)
   if session.levelSwitch and session.levelSwitch.phase == "activating"
     and activationHealthPollTimer <= 0 then
@@ -503,6 +541,13 @@ end
 
 M.createOrLoadCareerAndStart = parts.start.createOrLoadCareerAndStart
 M.activateCareer = parts.transitions.activateCareer
+-- Checkpoint sessions already own a verified named save. A second exit save
+-- would advance or overwrite the state that the session is about to restore.
+M.suspendForCheckpoint = function(owner, ticket)
+  if not require('overhaul/lib/career/checkpointSessions').canSuspend(owner, ticket) then return false end
+  parts.transitions.deactivateCareer(false)
+  return true
+end
 -- Stop waits for the pending save before advancing the profile lifetime.
 M.deactivateCareer = function(saveCareer)
   local transition = session.active and lifecycle.begin("profile", {via = "stop"}) or nil
@@ -587,13 +632,6 @@ local function onOverhaulActive(active)
   gameplay_rawPois.clear()
   setupCareerActionsAndUnpause()
   core_gamestate.setGameState("overhaul", "overhaul", nil)
-end
-
-local function onLoadingScreenFadeout()
-  if not session.playNavigationPending then return end
-  session.playNavigationPending = false
-  if not session.active then return end
-  closeAllMenus()
 end
 
 local function onOverhaulSaveCurrentProfile(currentSavePath)
@@ -717,7 +755,9 @@ M.onVehicleGroupSpawned = onVehicleGroupSpawned
 M.onSerialize = onSerialize
 M.onDeserialized = onDeserialized
 M.onClientStartMission = onClientStartMission
-M.onLoadingScreenFadeout = onLoadingScreenFadeout
+M.beforeRouteChange = beforeRouteChange
+M.routeChangeCancelled = routeChangeCancelled
+M.onRouteTiming = onRouteTiming
 M.onClientEndMission = onClientEndMission
 M.onAnyMissionChanged = onAnyMissionChanged
 M.onOverhaulVehicleAddedToInventory = onOverhaulVehicleAddedToInventory

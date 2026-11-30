@@ -1,6 +1,9 @@
 -- This Source Code Form is subject to the terms of the bCDDL, v. 1.1.
 -- If a copy of the bCDDL was not distributed with this
 -- file, You can obtain one at http://beamng.com/bCDDL-1.1.txt
+
+-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul
+-- RLS modifications: Copyright (C) RLS Modding
 -- Fork of stock lua/ge/extensions/gameplay/markerInteraction.lua (BeamNG 0.40).
 
 -- Updates nearby service markers, interaction prompts and navigation guidance.
@@ -112,6 +115,7 @@ local veh
 local updateData = {}
 local decals = {}
 local nearbyIds = {}
+local previousNearbyIds = {}
 local quadTreeSettings = {}
 local clustersById = {}
 local interactableElements = {}
@@ -212,6 +216,7 @@ local markerWalkLive = {}
 local markerWalkLiveNext = {}
 
 local function resetMarkerWalk()
+  table.clear(previousNearbyIds)
   markerWalkFull = true
   markerWalkClusters = nil
   table.clear(markerWalkMarkers)
@@ -385,6 +390,20 @@ local function displayMissionMarkers(level, dtSim, dtReal)
     nearbyIds[M.navigationPoiId] = true
   end
 
+  local nearbyChanged = false
+  for id in pairs(nearbyIds) do
+    if not previousNearbyIds[id] then nearbyChanged = true; break end
+  end
+  if not nearbyChanged then
+    for id in pairs(previousNearbyIds) do
+      if not nearbyIds[id] then nearbyChanged = true; break end
+    end
+  end
+  if nearbyChanged then
+    table.clear(previousNearbyIds)
+    for id in pairs(nearbyIds) do previousNearbyIds[id] = true end
+    extensions.hook("onOverhaulNearbyPoiSetChanged")
+  end
   profilerPopEvent("MissionEnter QTStuff")
   profilerPopEvent("MissionEnter precalc")
 
@@ -407,6 +426,7 @@ local function displayMissionMarkers(level, dtSim, dtReal)
     if timeSincePlayerTeleport <= 0 then timeSincePlayerTeleport = nil end
   end]]
   local anyMarkerIsInAreaChanged = false
+  local anyAreaChanged = false
   local clusters = gameplay_playmodeMarkers.getPlaymodeClusters()
   local poiGeneration = gameplay_rawPois.getRawPoiGeneration()
   local fullWalk = beginMarkerWalk(clusters)
@@ -431,6 +451,7 @@ local function displayMissionMarkers(level, dtSim, dtReal)
         -- debug drawing for testing
         marker:show()
         local secondaryHit, primaryHit = vehicles.updateMarkerForPlayerVehicles(marker, cluster.pos)
+        anyAreaChanged = anyAreaChanged or marker.isInAreaChanged
         local playerSnap = secondaryHit and vehicles.takePlayerBBSnap() or nil
         -- post-marker decals, so they can be all drawn at once
 
@@ -468,6 +489,7 @@ local function displayMissionMarkers(level, dtSim, dtReal)
       marker:hide()
     end
   end
+  if anyAreaChanged then extensions.hook("onOverhaulPoiAreaChanged") end
   markerWalkLive, markerWalkLiveNext = markerWalkLiveNext, markerWalkLive
   if gameplay_rawPois.getRawPoiGeneration() ~= poiGeneration then markerWalkFull = true end
   lastCamPos:set(updateData.camPos)

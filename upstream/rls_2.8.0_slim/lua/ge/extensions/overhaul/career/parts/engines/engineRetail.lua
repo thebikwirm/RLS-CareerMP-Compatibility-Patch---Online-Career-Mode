@@ -15,7 +15,7 @@ local logTag = "engineRetail"
 local SAVE_PATH = "/career/rls_career/engineRetail.json"
 local STOCK_LIFETIME_SIM_S = 1800
 local RESTOCK_INTERVAL_SIM_S = 300
-local CATALOG_VERSION = 10
+local CATALOG_VERSION = 11
 local RETAIL_MARKUP_FRACTION = 0.15
 local CACHE_LIMIT = 256
 local RECIPE_CACHE_LIMIT = 32
@@ -397,6 +397,7 @@ local function analyzeRecipe(recipe, ioCtx)
   local signature = recipe and (recipe.signature or overhaul_career_parts_engines_enginePackages.computeRecipeSignature(recipe))
   if signature and analysisCache[signature] then return deepcopy(analysisCache[signature]) end
   local analysis, err = overhaul_career_parts_engines_engineCertification.analyzeRecipe(recipe, ioCtx)
+  if analysis and analysis.result == "unknown" then return nil, analysis.reason end
   if analysis and signature then
     if tableSize(analysisCache) >= CACHE_LIMIT then table.clear(analysisCache) end
     analysisCache[signature] = deepcopy(analysis)
@@ -656,7 +657,7 @@ local function createListing(shop, base, kind, inventoryId)
     expiresAtActive = state.activeSeconds + STOCK_LIFETIME_SIM_S, mileage = condition.mileage, manufacturedYear = condition.year,
     integrity = condition.integrity, freshValue = value, price = price,
     powerHp = displayPower, peakTorqueNm = analysis and analysis.peakTorque,
-    maxTorqueRatingNm = analysis and round25(analysis.rating), estimatedSafePowerHp = analysis and round25(analysis.estimatedSafePower),
+    maxTorqueRatingNm = analysis and analysis.torqueLimit, estimatedSafePowerHp = analysis and round25(analysis.estimatedSafePower),
     reliability = reliabilityFor(condition.integrity, analysis, modified), certification = certification,
     inspection = modified and deepcopy(analysis) or nil, aftermarketUnknown = modified,
     exceedsStressLimit = analysis.result == "failed",
@@ -838,8 +839,14 @@ local function refundPayment(amount, label, inventoryId, shopId)
 end
 
 local function packageMetadata(listing, recipe)
+  -- Validate the stable record once; metadata copies must share its cached check.
+  if listing.certification then
+    overhaul_career_parts_engines_engineCertification.refreshAnalysis(listing.certification, recipe)
+  end
   local certification = listing.certification and deepcopy(listing.certification) or nil
-  if certification then certification.recipeSignature = recipe.signature end
+  if certification then
+    certification.recipeSignature = recipe.signature
+  end
   return {listingId = listing.id, shopId = listing.shopId, type = listing.kind, integrity = listing.integrity,
     visual = clamp(listing.integrity - 0.04, 0.2, 1), odometer = listing.mileage,
     manufacturedYear = listing.manufacturedYear, reliability = listing.reliability,

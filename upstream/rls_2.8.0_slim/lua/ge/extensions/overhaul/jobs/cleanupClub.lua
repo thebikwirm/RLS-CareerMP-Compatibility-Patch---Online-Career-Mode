@@ -1,5 +1,9 @@
 -- Clean Up Club spot progress, rewards and career persistence.
 -- Read configuration, saved state, spot helpers, reward operations, public actions and game hooks.
+local recordCleanup = require("overhaul/lib/progression/logbookFeed").register("overhaul.cleanupCompleted", {
+  title = "Cleanup completed", label = "Jobs", icon = "checkmark"
+}, "jobs/cleanupClub.lua")
+
 local M = {}
 local LOG_TAG = "cleanupClub"
 local levelData = require("overhaul/lib/world/levelData")
@@ -542,7 +546,8 @@ local function grantMoneyReward(amount, spot)
   if payment and type(payment.payout) == "function" then
     local accepted, problem = payment.payout(require("overhaul/lib/finance/metadata").tagPayout({amount = change.money, reason = reason}, "activity:cleanupClub", {vehicleRelated = false, locationId = spot.id, locationName = spotDisplayName(spot)}))
     -- Legacy wallet mutation had no refusal branch; keep the same completion without retry.
-    if accepted ~= true then log("W", LOG_TAG, "Cleanup payout refused: " .. tostring(problem)) end
+    if accepted ~= true then log("W", LOG_TAG, "Cleanup payout refused: " .. tostring(problem))
+    else spot.logbookReward = amount end
   else
     overhaul_career_economy_playerAttributes.addAttributes(change, require("overhaul/lib/finance/metadata").tag(reason, "activity:cleanupClub", {vehicleRelated = false, locationId = spot.id, locationName = spotDisplayName(spot)}))
   end
@@ -780,7 +785,11 @@ function M.completeCleanup(spotId)
   state.totalCleared = state.totalCleared + 1
   if stagedSpotId == spotId then hidePrompt() end
   deleteObjectForSpot(spot)
+  spot.logbookReward = nil
   grantReward(active.reward, spot)
+  recordCleanup({detail = spotDisplayName(spot) .. " / " .. tostring(active.reward and active.reward.type or "Debris cleared"),
+    money = spot.logbookReward})
+  spot.logbookReward = nil
   require("overhaul/lib/save/store").request("cleanupClub:completeCleanup")
   return true
 end

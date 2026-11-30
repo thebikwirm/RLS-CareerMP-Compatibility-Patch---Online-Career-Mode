@@ -1,6 +1,9 @@
 -- This Source Code Form is subject to the terms of the bCDDL, v. 1.1.
 -- If a copy of the bCDDL was not distributed with this
 -- file, You can obtain one at http://beamng.com/bCDDL-1.1.txt
+
+-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul
+-- RLS modifications: Copyright (C) RLS Modding
 -- Fork of stock lua/ge/extensions/career/modules/logbook.lua (BeamNG 0.40).
 -- Logbook: unlock entries and tips the player can read, with read marking and popups, saved per career.
 -- Keeps the stock layout on purpose so it still diffs against stock.
@@ -13,6 +16,22 @@ require("overhaul/lib/save/store").registerKeys({
 
 local fileName = "logbook.json"
 local logbook = {}
+local registry = require("overhaul/lib/progression/logbookRegistry")
+local active = false
+local historyLimit = 250
+local function trimActivity()
+  local count = 0
+  for i = #logbook, 1, -1 do
+    if logbook[i].overhaulEntryType then count = count + 1 end
+  end
+  for i = #logbook, 1, -1 do
+    if count <= historyLimit then break end
+    if logbook[i].overhaulEntryType then
+      table.remove(logbook, i)
+      count = count - 1
+    end
+  end
+end
 local idCounter =  0
 local function sortByTimeAndId(a,b)
   if a.time == b.time and a.entryId and b.entryId then
@@ -206,14 +225,31 @@ local function loadDataFromFile()
   end
 end
 
-local function onOverhaulActive(active)
-  if not active then return end
+local function onOverhaulActive(value)
+  active = value == true
+  if not active then logbook = {}; return end
   loadDataFromFile()
+  table.sort(logbook, sortByTimeAndId)
+  trimActivity()
   if not next(logbook) then
     for _, key in ipairs(arrayReverse(logbookEntries)) do
       M.logbookEntry(key)
     end
   end
+end
+
+-- Registration is process-wide; records are profile-local and accepted only while active.
+function M.onOverhaulLogbookEvent(id, payload)
+  if not active then return end
+  local entry = registry.build(id, payload)
+  if not entry then return end
+  if entry.receipt and entry.receipt ~= "" then
+    for _, existing in ipairs(logbook) do
+      if existing.overhaulEntryType == id and existing.receipt == entry.receipt then return end
+    end
+  end
+  addNewLogbookEntry(entry)
+  trimActivity()
 end
 
 -- this should only be loaded when the career is active
@@ -224,6 +260,13 @@ local function onOverhaulSaveCurrentProfile(currentSavePath)
     }, true)
 end
 
+local function onExtensionLoaded()
+  if overhaul_career_career and overhaul_career_career.isActive then
+    onOverhaulActive(overhaul_career_career.isActive() == true)
+  end
+end
+
+M.onExtensionLoaded = onExtensionLoaded
 M.onOverhaulActive = onOverhaulActive
 M.onOverhaulSaveCurrentProfile = onOverhaulSaveCurrentProfile
 

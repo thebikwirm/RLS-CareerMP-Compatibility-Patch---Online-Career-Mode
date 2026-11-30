@@ -1,3 +1,7 @@
+-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul ; additional permission: licenses/RLS-BeamNG-Permission.txt
+-- Copyright (C) RLS Modding
+-- SPDX-License-Identifier: AGPL-3.0-only
+
 -- SaveStore: binds owner persistence to the existing save pipeline and tracks unsafe lifetimes.
 -- Writes keep the capture boundary: captured slot writes, immediate writes, and the key registry.
 
@@ -83,6 +87,11 @@ end
 -- The running capture's writer, or the direct one.
 function M.writer()
   return overhaul_career_saveSystem.getSaveWriter()
+end
+
+-- Global recovery records and generated assets must survive independently of a slot capture.
+function M.immediateWriter()
+  return overhaul_career_saveSystem.getImmediateWriter()
 end
 
 -- Owners invoke the adapter at their existing save and restore boundaries.

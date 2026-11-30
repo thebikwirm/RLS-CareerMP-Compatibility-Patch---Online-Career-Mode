@@ -1,3 +1,7 @@
+<!-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul ; additional permission: licenses/RLS-BeamNG-Permission.txt
+     Copyright (C) RLS Modding
+     SPDX-License-Identifier: AGPL-3.0-only -->
+
 <template>
   <div class="phone-bank-root" v-bng-ui-nav-scroll>
     <div class="phone-bank" v-bng-ui-nav-scroll>
@@ -340,9 +344,10 @@ onBeforeUnmount(() => {
 
 .account-card {
   --phone-focus-color: rgba(15, 23, 42, .6);
-  display: flex;
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
   align-items: center;
-  gap: 10px;
+  gap: 6px 10px;
   padding: 12px;
   min-height: 52px;
   background: #eef4ff;
@@ -362,6 +367,7 @@ onBeforeUnmount(() => {
 }
 
 .account-icon {
+  grid-row: 1 / 3;
   width: 40px;
   height: 40px;
   border-radius: 8px;
@@ -398,6 +404,7 @@ onBeforeUnmount(() => {
   margin: 0;
   font-size: 1.1rem;
   line-height: 1.2;
+  overflow-wrap: anywhere;
 }
 
 .account-type {
@@ -407,10 +414,13 @@ onBeforeUnmount(() => {
 }
 
 .account-balance {
-  text-align: right;
+  grid-column: 2;
+  min-width: 0;
+  text-align: left;
   display: flex;
   flex-direction: column;
   justify-content: center;
+  overflow-wrap: anywhere;
 }
 
 .balance {

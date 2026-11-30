@@ -232,6 +232,9 @@ function lib.create(ownerServices)
         invalidLap = completionMeta and completionMeta.invalidLap == true or false,
       },
       rewardBreakdown = completionMeta and completionMeta.rewardBreakdown or {},
+      historyPrize = completionMeta and completionMeta.historyPrize,
+      skipHistory = completionMeta and completionMeta.skipHistory,
+      businessReward = completionMeta and completionMeta.businessReward,
       skipFreContractProgress = shouldSkipFreContractProgressForNotify(completionMeta),
       resultId = resultId,
     }
@@ -564,7 +567,7 @@ function lib.create(ownerServices)
         local businessAccount = getBusinessAccountFromVehicle(playerVehicleId)
         if businessAccount then
           local businessReward = math.floor(reward * 0.5)
-          hudBusinessMoney = businessReward
+          hudBusinessMoney = nil
           local xpReward = {}
           mergeRewardTables(xpReward, disciplineXpRewards)
           if next(xpReward) ~= nil then
@@ -573,9 +576,10 @@ function lib.create(ownerServices)
               tags = { "gameplay", "reward", "mission", "race" },
             })
           end
-          payoutReward({
+          local accepted = payoutReward({
             money = { amount = businessReward },
           }, { label = "Event Reward", description = rewardLabel(mActiveRace, newBest) }, businessAccount.id)
+          if accepted then hudBusinessMoney = businessReward end
           message = message
             .. string.format(
               "\nDiscipline XP: %d | Business Reward: $%.2f (50%% to business account)",
@@ -585,12 +589,12 @@ function lib.create(ownerServices)
         else
           local totalReward = { money = { amount = reward } }
           mergeRewardTables(totalReward, disciplineXpRewards)
-          payoutReward(totalReward, {
+          local accepted = payoutReward(totalReward, {
             label = rewardLabel(mActiveRace, newBest),
             tags = { "gameplay", "reward", "mission", "race" },
           })
           message = message .. string.format("\nDiscipline XP: %d | Reward: $%.2f", totalDisciplineXp, reward)
-          hudMoney = reward
+          if accepted then hudMoney = reward end
         end
         require("overhaul/lib/save/store").request("raceSession:payoutRace")
       end    return message, hudMoney, hudBusinessMoney
@@ -620,6 +624,7 @@ function lib.create(ownerServices)
     }
     if overhaul_events_fre_sanctionedRacing and overhaul_events_fre_sanctionedRacing.shouldSuppressFrePayouts() then
       completionMeta.skipFreContractProgress = true
+      completionMeta.skipHistory = true
     end
     if overhaul_career_career.isActive() then
       if completionMeta.skipFreContractProgress then
@@ -644,6 +649,8 @@ function lib.create(ownerServices)
       )
     end
 
+    completionMeta.historyPrize = hudBusinessMoney or hudMoney or 0
+    completionMeta.businessReward = hudBusinessMoney ~= nil
     return reward,
       message,
       {

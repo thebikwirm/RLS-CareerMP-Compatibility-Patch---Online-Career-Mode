@@ -1,5 +1,13 @@
 -- Career Travel Journal: profile-persistent scenic discovery, Photo Mode albums and their save file.
 -- Sections: config, state, paths and save file, sites and content, activity gate, rewards, photos, scenes, zones, public API, game hooks.
+local recordPhoto = require("overhaul/lib/progression/logbookFeed").register("overhaul.journalCompleted", {
+  title = "Journal location completed", label = "Travel journal", icon = "mapPoint", related = "journal"
+}, "phone/travelJournal.lua")
+
+local recordDiscovery = require("overhaul/lib/progression/logbookFeed").register("overhaul.journalDiscovered", {
+  title = "Journal location discovered", label = "Travel journal", icon = "mapPoint", related = "journal"
+}, "phone/travelJournal.lua")
+
 local M = {}
 local activityAccess = require('overhaul/lib/activity/access')
 local sharedSites = require('overhaul/lib/world/sitesManager')
@@ -461,6 +469,9 @@ local function markDiscovered(mapId, locationId)
   local state = getLocationState(mapId, locationId, true)
   if state.discoveredAt then return false end
   state.discoveredAt = os.time()
+  local definition = findLocationDefinition(mapId, locationId)
+  recordDiscovery({name = definition and (definition.name or definition.label) or locationId,
+    receipt = tostring(mapId) .. ":" .. tostring(locationId)})
   saveState()
   emitStateChanged()
   return true
@@ -490,6 +501,9 @@ local function recordImportedPhoto(session, locationState, photo, sourcePath)
   journalState.pendingSession = persistentSession(session)
   saveState()
   if firstCompletion then
+    local definition = findLocationDefinition(session.mapId, session.locationId)
+    recordPhoto({name = definition and (definition.name or definition.label) or session.locationId,
+      receipt = tostring(session.mapId) .. ":" .. tostring(session.locationId)})
     updateRewards(session.mapId, session.locationId)
     toast("Location complete", "+1,000 Photography XP", "success", 6)
   else

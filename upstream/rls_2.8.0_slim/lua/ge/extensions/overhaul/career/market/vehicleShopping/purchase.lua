@@ -1,5 +1,20 @@
+-- This Source Code Form is subject to the terms of the bCDDL, v. 1.1.
+-- If a copy of the bCDDL was not distributed with this
+-- file, You can obtain one at http://beamng.com/bCDDL-1.1.txt
+
+-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul
+-- RLS modifications: Copyright (C) RLS Modding
+
 -- Purchase pricing, payment and trade-in transactions for one shopping instance.
 -- Read pricing and inventory capacity, delivery quotes, purchase menus, fleet checkout, then car-meet buys.
+local recordTradeIn = require("overhaul/lib/progression/logbookFeed").register("overhaul.vehicleTradedIn", {
+  title = "Vehicle traded in", label = "Vehicles", icon = "carCoins"
+}, "career/market/vehicleShopping/purchase.lua")
+
+local recordPurchase = require("overhaul/lib/progression/logbookFeed").register("overhaul.vehiclePurchased", {
+  title = "Vehicle purchased", label = "Vehicles", icon = "carCoins"
+}, "career/market/vehicleShopping/purchase.lua")
+
 local M = {}
 
 local BUY_SOUND_EVENT = "event:>UI>Career>Buy_01"
@@ -115,13 +130,13 @@ function M.new(inputs)
     local capacityData = overhaul_career_garage_garageManager.getGarageCapacityData() or {}
     local vehicle = state.purchaseData and state.purchaseData.vehicleInfo
     for garageId, info in pairs(capacityData) do
-      if (vehicle and vehicle.takesNoInventorySpace) or (tonumber(info.capacity) or 0) > (tonumber(info.count) or 0) then
+      if (vehicle and vehicle.takesNoInventorySpace) or (tonumber(info.freeSlots) or 0) > 0 then
         local garage = overhaul_world_facilities.getFacility("garage", garageId)
         if garage then
           table.insert(result, {
             id = tostring(garageId),
             name = garage.name or info.name or tostring(garageId),
-            freeSlots = (tonumber(info.capacity) or 0) - (tonumber(info.count) or 0)
+            freeSlots = info.freeSlots
           })
         end
       end
@@ -205,6 +220,16 @@ function M.new(inputs)
   local function settlePurchaseReputation(purchase)
     if not purchase or purchase.settled then return end
     purchase.settled = true
+    local info = purchase.vehicleInfo or {}
+    local tradeIn = purchase.tradeInVehicleInfo
+    if tradeIn then recordTradeIn({name = tradeIn.niceName or "Vehicle",
+      facts = {{label = "Trade-in credit", value = tradeIn.Value, kind = "money"}}}) end
+    recordPurchase({name = info.niceName or info.Name or info.model or "Vehicle",
+      facts = {{label = "Vehicle", value = info.niceName or info.Name or info.model},
+        {label = "Seller", value = info.sellerName or info.source},
+        {label = "Purchase", value = purchase.racingTeamBusinessId and "Business fleet" or nil},
+        {label = "Mileage", value = tonumber(info.Mileage) and string.format("%.1f km", tonumber(info.Mileage) / 1000)}},
+      money = -(tonumber(purchase.historyPrice or purchase.attemptPrice or (purchase.prices and purchase.prices.finalPrice)) or 0) - (purchase.historyExtraCost or 0)})
     local orgId = purchase.reputationOrganization
     if orgId and overhaul_world_organizations.getOrganization(orgId) then
       overhaul_career_economy_playerAttributes.addAttributes(
@@ -612,6 +637,7 @@ function M.new(inputs)
       price = price + (tonumber(state.purchaseData.prices.customLicensePlate) or 0)
     end
     if not payFleetFromBusinessAccount(businessId, price) then return end
+    state.purchaseData.historyPrice = price
 
     local vehicleInfo = state.purchaseData.vehicleInfo
     -- Same in-person check as the purchase UI: instant buys while at a seller, or inspect buys from a non-private seller.
@@ -686,6 +712,7 @@ function M.new(inputs)
   end
 
   local function chargeCustomLicensePlate()
+    state.purchaseData.historyExtraCost = state.purchaseData.prices.customLicensePlate
     overhaul_career_economy_playerAttributes.addAttributes({
       money = -state.purchaseData.prices.customLicensePlate
     }, require("overhaul/lib/finance/metadata").tag({
@@ -693,6 +720,7 @@ function M.new(inputs)
       label = "Bought custom license plate for new vehicle"
     }, "purchase"))
     if state.personalPurchaseAttempt then
+      state.personalPurchaseAttempt.purchase.historyExtraCost = state.purchaseData.historyExtraCost
       state.personalPurchaseAttempt.paid = (state.personalPurchaseAttempt.paid or 0) + state.purchaseData.prices.customLicensePlate
     end
   end
@@ -709,6 +737,10 @@ function M.new(inputs)
   end
 
   local function buyFromPurchaseMenu(purchaseType, options)
+    local configs=require('overhaul/lib/platform/capabilities').get('noPrepConfigOwnership')
+    if configs and state.purchaseData and not configs.allowListing(state.purchaseData.vehicleInfo) then
+      ui_message('This car is available only through No Prep Knights.',5,'No Prep Knights');return
+    end
     options = options or {}
     if state.personalPurchaseAttempt or overhaul_career_saveSystem.isSaveBusy() then
       ui_message("A purchase or career save is in progress. Please try again in a moment.", 6, "vehicleShopping")
@@ -864,6 +896,17 @@ function M.new(inputs)
       return false, "The vehicle could not be found at the meet. Try again before the event ends."
     end
 
+    local info = state.purchaseData.vehicleInfo
+    local mileage = tonumber(info.Mileage)
+    if not mileage or mileage < 0 or mileage ~= mileage or mileage == math.huge then
+      mileage = require("overhaul/lib/market/usedVehicleCondition").generateAgeDrivenMileage(
+        {salesChannel = "private"}, info, info.year)
+    end
+    info.Mileage = mileage
+    -- Queue before addVehicle requests conditions: the odometer and saved parts must agree with the offer.
+    vehicleObject:queueLuaCommand(string.format("partCondition.initConditions(nil, %.17g, nil, %f)",
+      mileage, overhaul_career_market_vehicleShopping.getVisualValueFromMileage(mileage)))
+
     -- The normal inventory init registers installed parts with partInventory before the vehicle is modifiable.
     local inventoryId = overhaul_career_garage_inventory.addVehicle(vehicleId, nil, {
       owned = true, year = state.purchaseData.vehicleInfo.year,
@@ -877,6 +920,7 @@ function M.new(inputs)
     end
     parkCarMeetVehicle(vehicleObject)
     service.payForVehicle(inventoryId)
+    service.settlePurchaseReputation(state.purchaseData)
 
     -- Register with insurance as uninsured; coverage can be added later at a garage/computer.
     state.purchaseData.insuranceId = -1

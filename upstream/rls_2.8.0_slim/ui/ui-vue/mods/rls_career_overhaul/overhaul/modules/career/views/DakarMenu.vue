@@ -1,3 +1,7 @@
+<!-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul ; additional permission: licenses/RLS-BeamNG-Permission.txt
+     Copyright (C) RLS Modding
+     SPDX-License-Identifier: AGPL-3.0-only -->
+
 <template>
   <!-- Controller (no scope on this screen): B / Start close, LB / RB switch Sign Up / Accolades, and each
        view puts focus on its main action when it opens -->
@@ -6,19 +10,28 @@
     v-bng-on-ui-nav:back,menu="onNavClose"
     v-bng-on-ui-nav:tab_l="prevTab"
     v-bng-on-ui-nav:tab_r="nextTab">
-    <div class="dakar-panel" v-bng-ui-nav-scroll>
+    <div class="rls-house dakar-panel scroll" v-bng-ui-nav-scroll>
       <header class="topbar">
         <div>
           <h1>Dakar</h1>
           <p>{{ subtitle }}</p>
         </div>
-        <BngButton :accent="ACCENTS.secondary" @click="close">Close</BngButton>
+        <HouseButton compact binding="back" @click="close">Close</HouseButton>
       </header>
 
       <div class="tabs">
         <BngBinding v-if="activeTab !== 'start'" class="tab-glyph" ui-event="tab_l" controller track-ignore />
-        <BngButton class="tab-signup" :accent="activeTab === 'signup' ? ACCENTS.main : ACCENTS.secondary" @click="activeTab = 'signup'">Event Sign Up</BngButton>
-        <BngButton class="tab-accolades" :accent="activeTab === 'accolades' ? ACCENTS.main : ACCENTS.secondary" @click="activeTab = 'accolades'">Dakar Accolades</BngButton>
+        <div class="seg bar" role="group" aria-label="Dakar sections">
+          <button
+            v-for="tab in tabButtons"
+            :key="tab.id"
+            type="button"
+            bng-nav-item
+            :class="[tab.className, { active: activeTab === tab.id }]"
+            :aria-pressed="activeTab === tab.id"
+            v-bng-sound-class="'bng_click_hover_generic'"
+            @click="activeTab = tab.id">{{ tab.label }}</button>
+        </div>
         <BngBinding v-if="activeTab !== 'start'" class="tab-glyph" ui-event="tab_r" controller track-ignore />
       </div>
 
@@ -35,7 +48,7 @@
             <strong>{{ data.pending?.repairsLeft || 0 }}</strong>
           </div>
         </div>
-        <BngButton class="signup-button" :accent="ACCENTS.main" @click="startEvent">Start Event</BngButton>
+        <HouseButton class="signup-button" variant="primary" block @click="startEvent">Start Event</HouseButton>
       </section>
 
       <section v-else-if="showIntroScreen" class="intro">
@@ -52,12 +65,12 @@
           <div>Placement and time bonus are revealed after the finish.</div>
         </div>
 
-        <label class="intro-check">
+        <label class="check intro-check">
           <input type="checkbox" class="intro-check-box" v-model="dontShowIntroAgain">
           <span>Do not show again</span>
         </label>
 
-        <BngButton class="signup-button" :accent="ACCENTS.main" @click="continueIntro">Continue</BngButton>
+        <HouseButton class="signup-button" variant="primary" block @click="continueIntro">Continue</HouseButton>
       </section>
 
       <section v-else-if="activeTab === 'signup'" class="signup">
@@ -65,8 +78,9 @@
           {{ data.setupBlockedReason }}
         </div>
 
-        <div class="class-section">
-          <div class="section-label">Class:</div>
+        <!-- the class cards come from the Dakar provider: no classes, no empty heading -->
+        <div v-if="classOrder.length" class="class-section">
+          <div class="kicker">Class</div>
           <div class="class-breakdown">
             <div v-for="classId in classOrder" :key="`${classId}-description`" class="class-description" :class="{ selected: data.classInfo?.id === classId }">
               <strong>{{ classTitle(classId) }} Class <span>{{ classes[classId]?.checkpointCount || 0 }} CP</span></strong>
@@ -76,7 +90,7 @@
         </div>
 
         <div class="registration-section">
-          <div class="section-label">Registration Info:</div>
+          <div class="kicker">Registration</div>
           <div class="details-grid">
             <div class="detail">
               <span>Registered Vehicle</span>
@@ -87,13 +101,13 @@
               <strong>{{ cargoSpaceLabel }}</strong>
             </div>
             <div class="detail kit-detail">
-              <span>Repair Kits Ordered</span>
+              <span id="dakar-kit-label">Repair Kits Ordered</span>
+              <!-- disabled buttons leave pad navigation (HouseButton sets bng-no-nav); a limit hit while
+                   focused moves focus to the other button (see the kitCount watcher) -->
               <div class="kit-controls">
-                <!-- disabled buttons leave pad navigation (bng-no-nav); a limit hit while focused moves
-                     focus to the other button (see the kitCount watcher) -->
-                <BngButton class="kit-less" :accent="ACCENTS.secondary" :disabled="kitCount <= 0" :bng-no-nav="kitCount <= 0 ? 'true' : null" @click="kitCount--">-</BngButton>
-                <strong>{{ kitCount }}</strong>
-                <BngButton class="kit-more" :accent="ACCENTS.secondary" :disabled="kitCount >= maxKits" :bng-no-nav="kitCount >= maxKits ? 'true' : null" @click="kitCount++">+</BngButton>
+                <HouseButton class="kit-less" aria-label="Fewer repair kits" :disabled="kitCount <= 0" @click="kitCount--">−</HouseButton>
+                <output aria-labelledby="dakar-kit-label" aria-live="polite">{{ kitCount }}</output>
+                <HouseButton class="kit-more" aria-label="More repair kits" :disabled="kitCount >= maxKits" @click="kitCount++">+</HouseButton>
               </div>
             </div>
             <div class="detail">
@@ -104,9 +118,9 @@
         </div>
 
         <div class="totals">
-          <span>{{ kitCount * (data.repairKit.slots || 0) }} cargo slots</span>
-          <span>{{ units.buildString('weight', kitCount * (data.repairKit.weightKg || 0), 0) }}</span>
-          <strong><BngIcon class="cur" :type="icons.beamCurrency" />{{ money(kitCount * (data.repairKit.cost || 0)) }}</strong>
+          <div><span>Kit cargo</span><strong>{{ kitCount * (data.repairKit.slots || 0) }} slots</strong></div>
+          <div><span>Kit weight</span><strong>{{ units.buildString('weight', kitCount * (data.repairKit.weightKg || 0), 0) }}</strong></div>
+          <div><span>Total</span><strong><BngIcon class="cur" :type="icons.beamCurrency" />{{ money(kitCount * (data.repairKit.cost || 0)) }}</strong></div>
         </div>
 
         <div v-if="data.lastResult && props.tab === 'result'" class="result">
@@ -119,12 +133,7 @@
           </div>
         </div>
 
-        <BngButton
-          class="signup-button"
-          :accent="ACCENTS.main"
-          :disabled="signUpBlocked"
-          :bng-no-nav="signUpBlocked ? 'true' : null"
-          @click="signUp">Sign Up</BngButton>
+        <HouseButton class="signup-button" variant="primary" block :disabled="signUpBlocked" @click="signUp">Sign Up</HouseButton>
       </section>
 
       <section v-else class="accolades">
@@ -132,20 +141,15 @@
           <div>
             <h2>{{ acc.title }}</h2>
             <p>{{ acc.description }}</p>
-            <div class="progress"><span :style="{ width: progressWidth(acc) }"></span></div>
+            <div class="meter"><span :style="{ width: progressWidth(acc) }"></span></div>
             <div class="accolade-meta">
               <small>{{ acc.progress }} / {{ acc.target }}</small>
               <strong><template v-if="acc.rewardLabel">{{ acc.rewardLabel }}</template><template v-else><BngIcon class="cur" :type="icons.beamCurrency" />{{ money(acc.rewardMoney) }}</template></strong>
             </div>
           </div>
-          <BngButton
-            class="claim-button"
-            :accent="acc.ready ? ACCENTS.main : ACCENTS.secondary"
-            :disabled="!acc.ready"
-            :bng-no-nav="!acc.ready ? 'true' : null"
-            @click="claim(acc.id)">
+          <HouseButton class="claim-button" :variant="acc.ready ? 'primary' : 'neutral'" :disabled="!acc.ready" @click="claim(acc.id)">
             {{ acc.claimed ? 'Claimed' : 'Claim' }}
-          </BngButton>
+          </HouseButton>
         </div>
       </section>
     </div>
@@ -154,8 +158,9 @@
 
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
-import { BngButton, ACCENTS, BngBinding, BngIcon, icons } from '@/common/components/base'
-import { vBngOnUiNav, vBngUiNavScroll } from '@/common/directives'
+import { BngBinding, BngIcon, icons } from '@/common/components/base'
+import { vBngOnUiNav, vBngUiNavScroll, vBngSoundClass } from '@/common/directives'
+import { HouseButton } from '../components/house/index.js'
 import { useBridge } from '@/bridge'
 import { refocusIfLost } from '../composables/useScreenEntryFocus'
 
@@ -271,7 +276,11 @@ function close() {
 }
 
 // ---- controller
-const TABS = ['signup', 'accolades']
+const tabButtons = [
+  { id: 'signup', label: 'Event Sign Up', className: 'tab-signup' },
+  { id: 'accolades', label: 'Dakar Accolades', className: 'tab-accolades' },
+]
+const TABS = tabButtons.map(tab => tab.id)
 // unscoped screen: the directive's listener does not stop the ui_nav event, so B would also reach the
 // game's global ui_router.back() fallback
 function onNavClose(event) {
@@ -321,13 +330,13 @@ onUnmounted(() => {
 </script>
 
 <style scoped lang="scss">
+@use "@/styles/rls_career_overhaul/modules/career/styles/rlsHouse.scss" as *;
+
 .dakar-shell {
   // scaled unit: the screen keeps the same share of the display at 720p..4K (rem/px-sized it shrank at 1440p),
-  // still following the player's UI scale
-  --rls-u: clamp(0.7rem, calc(1.48vh * var(--ui-scale, 1)), 2.4rem);
-  font-size: var(--rls-u, var(--rls-u, 1rem));
+  // still following the player's UI scale; everything inside sizes in em off it
+  font-size: clamp(0.7rem, calc(1.48vh * var(--ui-scale, 1)), 2.4rem);
   min-height: 100vh;
-  color: white;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -335,38 +344,15 @@ onUnmounted(() => {
 }
 
 .dakar-panel {
-  width: min(calc(56.25 * var(--rls-u, 1rem)), 86vw);
+  width: min(56.25em, 86vw);
   max-height: 86vh;
-  overflow: auto;
-  background: rgba(18, 18, 18, 0.94);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: calc(0.5 * var(--rls-u, 1rem));
-  padding: calc(1.375 * var(--rls-u, 1rem));
-}
-
-.tab-glyph {
-  flex: 0 0 auto;
-}
-// the native "Do not show again" checkbox: house ring for keyboard / controller focus
-.intro-check-box {
-  position: relative;
-  &.focus-visible {
-    outline: none;
-    box-shadow: 0 0 0 1.5px rgba(14, 14, 16, 0.95), 0 0 0 calc(0.2188 * var(--rls-u, 1rem)) var(--bng-orange-b400, #ff6600);
-  }
-  &.focus-visible::before {
-    display: none !important;
-  }
-}
-
-.topbar,
-.tabs,
-.totals,
-.accolade {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: calc(0.75 * var(--rls-u, 1rem));
+  display: grid;
+  align-content: start;
+  gap: 1.1em;
+  padding: 1.3em 1.4em 1.4em;
+  border-radius: var(--radius-control);
+  background: rgba(var(--bng-off-black-rgb, 18, 18, 18), 0.94);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 14px 40px rgba(0, 0, 0, 0.45);
 }
 
 h1,
@@ -375,233 +361,261 @@ p {
   margin: 0;
 }
 
-.topbar p,
-.detail span,
+/* ---- header and section tabs */
+.topbar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75em;
+  h1 {
+    font-size: 1.9em;
+    font-weight: 800;
+    line-height: 1.1;
+  }
+  p {
+    color: var(--muted);
+    font-weight: 600;
+  }
+}
+
+.tabs {
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+  .seg.bar {
+    flex: 0 1 auto;
+  }
+  .seg.bar button {
+    flex: 0 0 auto;
+    padding: 0.5em 0.9em 0.38em;
+  }
+}
+.tab-glyph {
+  flex: 0 0 auto;
+}
+
+/* ---- shared cards */
+.class-description,
+.detail,
 .totals,
+.result,
+.intro-list,
+.accolade {
+  border-radius: var(--radius-panel);
+  background: var(--panel);
+  padding: var(--inset);
+}
+
+.detail > span,
+.totals > div > span,
 .accolade p,
 .accolade small {
-  color: #cfcfcf;
+  color: var(--muted);
+}
+
+.signup,
+.start-confirm,
+.intro,
+.accolades {
+  display: grid;
+  gap: 0.75em;
+}
+
+.class-section,
+.registration-section {
+  display: grid;
+  gap: 0.6em;
+}
+
+.details-grid,
+.class-breakdown {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.6em;
+}
+
+.detail {
+  display: grid;
+  align-content: start;
+  gap: 0.3em;
+  min-height: 5.1em;
+  strong {
+    font-weight: 700;
+  }
+}
+
+/* ---- class cards: the player's class is lit like a picked tile, not ringed */
+.class-description {
+  display: grid;
+  gap: 0.25em;
+  strong {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.6em;
+    font-size: 0.9em;
+    font-weight: 700;
+  }
+  strong span {
+    color: var(--faint);
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  > span {
+    color: var(--muted);
+    font-size: 0.85em;
+    line-height: 1.3;
+  }
+  &.selected {
+    background: var(--panel-2);
+    strong {
+      color: var(--accent-soft);
+    }
+  }
+}
+
+/* ---- repair kit stepper */
+.kit-controls {
+  display: grid;
+  grid-template-columns: minmax(4.75em, 1fr) auto minmax(4.75em, 1fr);
+  align-items: center;
+  gap: 0.75em;
+  .house-button {
+    width: 100%;
+    font-size: 1.15em;
+  }
+  output {
+    min-width: 2.6em;
+    text-align: center;
+    font-size: 1.75em;
+    font-weight: 800;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* ---- labelled totals for the kits ordered */
+.totals {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75em;
+  > div {
+    display: grid;
+    gap: 0.2em;
+  }
+  > div:last-child {
+    text-align: right;
+  }
+  > div > span {
+    font-size: 0.8em;
+    font-weight: 600;
+  }
+  strong {
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.signup-button {
+  min-height: 2.9em;
+  font-size: 1.05em;
+}
+
+.blocked-banner {
+  padding: var(--inset);
+  border-radius: var(--radius-panel);
+  color: #ffd4a8;
+  background: rgba(255, 120, 40, 0.12);
+  box-shadow: inset 0 0 0 1px rgba(255, 160, 80, 0.45);
+  font-weight: 700;
+}
+
+.result-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 0.5em 1.1em;
+  margin-top: 0.5em;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- intro */
+.intro-copy {
+  display: grid;
+  gap: 0.5em;
+  h2 {
+    font-size: 1.35em;
+  }
+  p {
+    color: var(--muted);
+    line-height: 1.4;
+  }
+}
+
+.intro-list {
+  display: grid;
+  gap: 0.5em;
+  div {
+    position: relative;
+    padding-left: 1.1em;
+  }
+  div::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 0.5em;
+    width: 0.44em;
+    height: 0.44em;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+}
+
+// the game draws its own frame on a focused checkbox; the house ring (from .check) is the only one
+.intro-check-box.focus-visible::before {
+  display: none !important;
+}
+
+/* ---- accolades */
+.claim-button {
+  flex: 0 0 6.5em;
+}
+
+.accolade {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75em;
+  > div {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  h2 {
+    font-size: 1.1em;
+  }
+  .meter {
+    margin: 0.5em 0 0.3em;
+  }
 }
 
 .accolade-meta {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: calc(0.75 * var(--rls-u, 1rem));
-}
-
-.accolade-meta strong {
-  color: #f5a623;
-  white-space: nowrap;
-}
-
-.tabs {
-  justify-content: flex-start;
-  margin: calc(1.125 * var(--rls-u, 1rem)) 0;
-}
-
-.class-section,
-.registration-section {
-  display: grid;
-  gap: calc(0.625 * var(--rls-u, 1rem));
-}
-
-.registration-section {
-  margin-top: calc(1.375 * var(--rls-u, 1rem));
-}
-
-.section-label {
-  color: #f5a623;
-  font-size: calc(0.78 * var(--rls-u, var(--rls-u, 1rem)));
-  font-weight: 800;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
-.details-grid,
-.class-breakdown {
-  display: grid;
-  gap: calc(0.625 * var(--rls-u, 1rem));
-}
-
-.details-grid {
-  grid-template-columns: repeat(2, 1fr);
-}
-
-.class-breakdown {
-  grid-template-columns: repeat(2, 1fr);
-}
-
-.class-description,
-.detail,
-.totals,
-.result,
-.intro-list,
-.blocked-banner,
-.accolade {
-  background: rgba(255, 255, 255, 0.08);
-  border-radius: calc(0.375 * var(--rls-u, 1rem));
-  padding: calc(0.75 * var(--rls-u, 1rem));
-}
-
-.intro {
-  display: grid;
-  gap: calc(0.875 * var(--rls-u, 1rem));
-}
-
-.intro-copy {
-  display: grid;
-  gap: calc(0.5 * var(--rls-u, 1rem));
-}
-
-.intro-copy h2 {
-  font-size: calc(1.35 * var(--rls-u, var(--rls-u, 1rem)));
-}
-
-.intro-copy p {
-  color: #d9d9d9;
-  line-height: 1.4;
-}
-
-.intro-list {
-  display: grid;
-  gap: calc(0.5 * var(--rls-u, 1rem));
-}
-
-.intro-list div {
-  position: relative;
-  padding-left: calc(1.125 * var(--rls-u, 1rem));
-  color: #efefef;
-}
-
-.intro-list div::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 0.55em;
-  width: calc(0.4375 * var(--rls-u, 1rem));
-  height: calc(0.4375 * var(--rls-u, 1rem));
-  border-radius: 50%;
-  background: #f5a623;
-}
-
-.intro-check {
-  display: inline-flex;
-  align-items: center;
-  gap: calc(0.5 * var(--rls-u, 1rem));
-  color: #cfcfcf;
-  width: fit-content;
-}
-
-.intro-check input {
-  width: calc(1 * var(--rls-u, 1rem));
-  height: calc(1 * var(--rls-u, 1rem));
-}
-
-.blocked-banner {
-  margin-bottom: calc(0.75 * var(--rls-u, 1rem));
-  color: #ffd4a8;
-  border: 1px solid rgba(255, 160, 80, 0.45);
-  background: rgba(255, 120, 40, 0.12);
-  font-weight: 700;
-}
-
-.class-description {
-  display: grid;
-  gap: calc(0.25 * var(--rls-u, 1rem));
-  border: 1px solid transparent;
-}
-
-.class-description.selected {
-  border-color: rgba(245, 166, 35, 0.55);
-  background: rgba(245, 166, 35, 0.13);
-}
-
-.class-description strong {
-  display: flex;
-  justify-content: space-between;
-  gap: calc(0.625 * var(--rls-u, 1rem));
-  font-size: calc(0.84 * var(--rls-u, var(--rls-u, 1rem)));
-}
-
-.class-description strong span {
-  color: #ffffff;
-  white-space: nowrap;
-}
-
-.class-description span {
-  color: #cfcfcf;
-  font-size: calc(0.82 * var(--rls-u, var(--rls-u, 1rem)));
-  line-height: 1.25;
-}
-
-.detail {
-  display: grid;
-  gap: calc(0.25 * var(--rls-u, 1rem));
-  min-height: calc(5.125 * var(--rls-u, 1rem));
-}
-
-.kit-detail {
-  align-items: center;
-}
-
-.kit-controls {
-  display: grid;
-  grid-template-columns: minmax(calc(4.75 * var(--rls-u, 1rem)), 1fr) auto minmax(calc(4.75 * var(--rls-u, 1rem)), 1fr);
-  align-items: center;
-  gap: calc(0.875 * var(--rls-u, 1rem));
-}
-
-.kit-controls strong {
-  min-width: calc(2.625 * var(--rls-u, 1rem));
-  text-align: center;
-  font-size: calc(1.75 * var(--rls-u, var(--rls-u, 1rem)));
-  line-height: 1;
-}
-
-.totals {
-  margin-top: calc(0.625 * var(--rls-u, 1rem));
-}
-
-.signup-button {
-  width: 100%;
-  margin-top: calc(0.875 * var(--rls-u, 1rem));
-}
-
-.result {
-  margin-top: calc(0.875 * var(--rls-u, 1rem));
-}
-
-.result-grid {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: calc(0.5 * var(--rls-u, 1rem)) calc(1.125 * var(--rls-u, 1rem));
-  margin-top: calc(0.5 * var(--rls-u, 1rem));
-}
-
-.accolades {
-  display: grid;
-  gap: calc(0.625 * var(--rls-u, 1rem));
-}
-
-.progress {
-  height: calc(0.5 * var(--rls-u, 1rem));
-  background: rgba(255, 255, 255, 0.15);
-  border-radius: calc(0.25 * var(--rls-u, 1rem));
-  overflow: hidden;
-  margin: calc(0.5 * var(--rls-u, 1rem)) 0 calc(0.25 * var(--rls-u, 1rem));
-}
-
-.progress span {
-  display: block;
-  height: 100%;
-  background: #f5a623;
+  gap: 0.75em;
+  font-variant-numeric: tabular-nums;
+  strong {
+    color: var(--money);
+    white-space: nowrap;
+  }
 }
 
 @media (max-width: 720px) {
   .details-grid,
   .class-breakdown {
     grid-template-columns: 1fr;
+  }
+
+  .claim-button {
+    flex-basis: auto;
   }
 
   .topbar,

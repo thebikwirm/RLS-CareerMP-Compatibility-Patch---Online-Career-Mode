@@ -1,6 +1,9 @@
 -- This Source Code Form is subject to the terms of the bCDDL, v. 1.1.
 -- If a copy of the bCDDL was not distributed with this
 -- file, You can obtain one at http://beamng.com/bCDDL-1.1.txt
+
+-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul
+-- RLS modifications: Copyright (C) RLS Modding
 -- Fork of stock lua/ge/extensions/gameplay/traffic/vehicle.lua (BeamNG 0.40).
 
 -- Supplies owned traffic methods for collision tracking, offenses, pursuits and respawning.
@@ -42,6 +45,7 @@ function C:init(id, role)
   end
 
   getObjectByID(id):setMeshAlpha(1, '') -- force vehicle to be visible
+  if overhaul_vehicles_passengerOccupants then overhaul_vehicles_passengerOccupants.onVehicleVisible(id) end
 
   self.collisions = {} -- keys: vehicle id, values: collision data
   self.queuedFuncs = {} -- keys: name id, values: timer, func, args, vLua (vLua string overrides func and args)
@@ -442,12 +446,17 @@ end
 function C:fade(rate, isFadeOut) -- fades vehicle mesh
   self.alpha = clamp(self.alpha + (rate or 0.1) * (isFadeOut and -1 or 1), 0, 1)
   local obj = getObjectByID(self.id)
-  if obj then obj:setMeshAlpha(self.alpha, '') end
+  if obj then
+    obj:setMeshAlpha(self.alpha, '')
+    if overhaul_vehicles_passengerOccupants then overhaul_vehicles_passengerOccupants.onVehicleVisible(self.id) end
+  end
 
   if isFadeOut and self.alpha == 0 then
     self.state = 'queued'
   elseif not isFadeOut and self.alpha == 1 then
     self.state = 'active'
+    local drivers = overhaul_vehicles_seatedDriver
+    if drivers then drivers.refresh(self.id) end
   end
 end
 

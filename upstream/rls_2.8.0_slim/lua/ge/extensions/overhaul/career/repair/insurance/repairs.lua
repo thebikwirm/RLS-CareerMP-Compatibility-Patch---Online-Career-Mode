@@ -2,10 +2,21 @@
 -- If a copy of the bCDDL was not distributed with this
 -- file, You can obtain one at http://beamng.com/bCDDL-1.1.txt
 
+-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul
+-- RLS modifications: Copyright (C) RLS Modding
+
 -- Condition repair, test-drive damage, claims and the actual repairs (instant, delayed, in place, in garage).
 -- Map: Market value and inventory checks; Test drive damage; Repair claims; Repair delivery; Exports.
 
 -- Part of the Overhaul fork of stock lua/ge/extensions/career/modules/insurance/insurance.lua.
+
+local recordClaim = require("overhaul/lib/progression/logbookFeed").register("overhaul.insuranceClaim", {
+  title = "Insurance repair claimed", label = "Insurance", icon = "wrench"
+}, "career/repair/insurance/repairs.lua")
+
+local recordRepair = require("overhaul/lib/progression/logbookFeed").register("overhaul.vehicleRepaired", {
+  title = "Vehicle repaired", label = "Maintenance", icon = "carCoins"
+}, "career/repair/insurance/repairs.lua")
 
 local condition = require('overhaul/lib/vehicles/condition')
 local repairConfig = require('overhaul/lib/repair/operationSettings')
@@ -354,6 +365,12 @@ function partFactory.new(inputs)
     local function recordPayment()
       if paymentRecorded then return end
       paymentRecorded = true
+      local detail = vehInfo.niceName or "Vehicle"
+      if repairOptionData.isInsuranceRepair then
+        recordClaim({name = detail, money = -totalCost})
+      else
+        recordRepair({name = detail, money = -totalCost})
+      end
       if repairOptionData.isInsuranceRepair then -- the player can repair on his own without insurance
         makeRepairClaim(vehInvId, repairOptionData.cost, vehInfo, damageEstimate)
       else
@@ -386,6 +403,13 @@ function partFactory.new(inputs)
       if committed then return true end
       if overhaul_career_garage_inventory.getVehicles()[vehInvId] ~= vehInfo then return false end
       repairPartConditions(data)
+      -- Stored repairs have no live condition capture to refresh detached inventory rows.
+      -- Synchronize before the forced save and later spawn reconciliation can reuse them.
+      overhaul_career_parts_partInventory.updatePartConditionsInInventory(vehInvId)
+      local repairedVehId = overhaul_career_garage_inventory.getVehicleIdFromInventoryId(vehInvId)
+      if repairedVehId and overhaul_career_maintenance_fuelSystem then
+        overhaul_career_maintenance_fuelSystem.onVehicleRepair(repairedVehId)
+      end
       if overhaul_career_maintenance_tireSystem and overhaul_career_maintenance_tireSystem.clearFlatsForVehicle then
         overhaul_career_maintenance_tireSystem.clearFlatsForVehicle(vehInvId)
       end
@@ -480,7 +504,7 @@ function partFactory.new(inputs)
   local function startRepairInGarage(invVehId, repairOptionData, callback)
     repairOptionData = (repairOptionData and type(repairOptionData) == "table") and repairOptionData or {}
     local garage = overhaul_career_garage_inventory.getClosestGarage()
-    local spaceInfo = overhaul_career_garage_garageManager.isGarageSpace(garage.id)
+    local spaceInfo = overhaul_career_garage_garageManager.isGarageSpace(garage.id, invVehId)
     local hasStorage = spaceInfo and spaceInfo[1]
     local isInstant = not repairOptionData.repairTime or repairOptionData.repairTime <= 0
 
@@ -488,6 +512,7 @@ function partFactory.new(inputs)
       local invVeh = overhaul_career_garage_inventory.getVehicle(invVehId)
       if invVeh then
         invVeh.location = garage.id
+        invVeh.lastKnownLevel = getCurrentLevelIdentifier()
         invVeh.niceLocation = overhaul_career_garage_garageManager.garageIdToName(garage.id)
         overhaul_career_garage_inventory.setVehicleDirty(invVehId)
       end

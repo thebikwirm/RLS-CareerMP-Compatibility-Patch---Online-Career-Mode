@@ -11,8 +11,12 @@ require('overhaul/lib/save/store').registerKeys({
     files = {'career/rls_career/levelRenamed.json'}, phase = 'profile', required = true},
 })
 local RECIPES = '/gameplay/overhaul/world/levelProxies/'
-local CACHE = '/temp/rls_career/levelCache/'
+-- Lower case: Linux stores the paths that writes create in lower case and mounts only the exact name.
+local CACHE = '/temp/rls_career/levelcache/'
 local MOUNT = CACHE .. 'mount/'
+local PLATE_ROOT = '/vehicles/common/licenseplates/'
+local PLATE_FILE = 'licensePlate-default.sktemplate.json'
+local PLATE_LEGACY_FILE = 'licensePlate-default.json'
 local TEXT = {json = true, prefab = true, lua = true, cs = true, txt = true}
 local FORMAT = 6
 local SAVE_MARKER = '/career/rls_career/levelRenamed.json'
@@ -66,6 +70,9 @@ local function validateRecipe(data, file)
       return nil, 'unsafe legacy cache path'
     end
   end
+  if data.copyDefaultLicensePlate ~= nil and type(data.copyDefaultLicensePlate) ~= 'boolean' then
+    return nil, 'copyDefaultLicensePlate must be a boolean'
+  end
   data._recipeFile = file
   return data
 end
@@ -81,6 +88,14 @@ local function loadRecipes()
       local recipe = {definition = entry, source = '/levels/' .. entry.sourceLevel .. '/',
         target = '/levels/' .. entry.targetLevel .. '/', output = MOUNT .. 'levels/' .. entry.targetLevel .. '/',
         stampFile = CACHE .. entry.id .. '.json', definitionFile = entry._recipeFile, patches = {}, materialPaths = {}}
+      recipe.plateTarget = PLATE_ROOT .. entry.targetLevel .. '/' .. PLATE_FILE
+      recipe.plateLegacyTarget = PLATE_ROOT .. entry.targetLevel .. '/' .. PLATE_LEGACY_FILE
+      recipe.plateOutput = MOUNT .. recipe.plateTarget:sub(2)
+      recipe.plateLegacyOutput = MOUNT .. recipe.plateLegacyTarget:sub(2)
+      if entry.copyDefaultLicensePlate ~= false then
+        recipe.plateSource = PLATE_ROOT .. entry.sourceLevel .. '/' .. PLATE_FILE
+        recipe.plateLegacySource = PLATE_ROOT .. entry.sourceLevel .. '/' .. PLATE_LEGACY_FILE
+      end
       entry._recipeFile = nil
       for _, patch in ipairs(entry.textPatches or {}) do recipe.patches[patch.file] = patch.replacements end
       result[#result + 1] = recipe
@@ -187,13 +202,18 @@ end
 
 -- Cache folder ------------------------------------------------------------------------------------
 
-local function removeGenerated(recipe)
-  for _, file in ipairs(FS:findFiles(recipe.output, '*', -1, true, false) or {}) do FS:removeFile(file) end
-  FS:removeFile(recipe.stampFile)
+local function removeFiles(files)
+  for _, file in ipairs(files) do FS:removeFile(file) end
+end
+
+local function removeGeneratedLevel(recipe)
+  local files = FS:findFiles(recipe.output, '*', -1, true, false) or {}
+  files[#files + 1] = recipe.stampFile
+  removeFiles(files)
 end
 
 local function removeTree(root, files)
-  for _, file in ipairs(files) do FS:removeFile(file) end
+  removeFiles(files)
   local dirs = FS:findFiles(root, '*', -1, false, true) or {}
   table.sort(dirs, function(a, b) return #a > #b end)
   for _, dir in ipairs(dirs) do FS:directoryRemove(dir) end
@@ -292,9 +312,48 @@ local function copySourceFiles(recipe, jobHandle, provided, token)
   return files
 end
 
+-- Plate lookup uses the active level name, so proxy maps need their own template path.
+-- Keep source asset references unchanged; a separately supplied proxy design takes precedence.
+local function copyDefaultLicensePlate(recipe)
+  if not recipe.plateSource then return end
+  if FS:fileExists(recipe.plateTarget) and not recipe.retainedPlateOutputs[recipe.plateOutput] then return end
+  if FS:fileExists(recipe.plateLegacyTarget) and not recipe.retainedPlateOutputs[recipe.plateLegacyOutput] then return end
+  -- Stock merges missing native format keys from the sibling legacy design.
+  local foundSource = false
+  for _, plate in ipairs({
+    {source = recipe.plateSource, output = recipe.plateOutput},
+    {source = recipe.plateLegacySource, output = recipe.plateLegacyOutput},
+  }) do
+    local template = readFile(plate.source)
+    if template then
+      foundSource = true
+      if not FS:fileExists(plate.output) and not writeFile(plate.output, template) then
+        log('W', logTag, 'Could not write proxy license plate; using the game fallback: ' .. plate.output)
+      end
+    end
+  end
+  if not foundSource and recipe.definition.copyDefaultLicensePlate == true then
+    log('W', logTag, 'Missing source license plate; using the game fallback: ' .. recipe.plateSource)
+  end
+end
+
+-- Preparation alone refreshes plates; rebuilding the map must preserve any retained template.
+-- A retained cache file must never be mistaken for another mod's design.
+local function removeGeneratedPlates(recipe)
+  recipe.retainedPlateOutputs = {}
+  for _, output in ipairs({recipe.plateOutput, recipe.plateLegacyOutput}) do
+    FS:removeFile(output)
+    if FS:fileExists(output) then
+      recipe.retainedPlateOutputs[output] = true
+      log('W', logTag, 'Could not remove generated license plate; retaining the old template and retrying next preparation: ' .. output)
+    end
+  end
+end
+
 -- Keeps the generated level when its stamp still matches the sources; returns true when it did.
 local function reuseGeneratedLevel(recipe, stamp, saved)
   if not (stampMatches(saved, stamp) and FS:fileExists(recipe.output .. 'info.json')) then return false end
+  copyDefaultLicensePlate(recipe)
   if not mountGenerated(recipe) then return failWith("Could not mount proxy cache") end
   status = {state = 'ready', files = #(saved.files or {})}
   return true
@@ -305,6 +364,9 @@ local function generate()
   recipes = loadRecipes()
   local pending, failed = {}, false
   for _, recipe in ipairs(recipes) do
+    -- Reveal separately mounted designs before deciding whether to supply the default.
+    -- Only these tiny templates are refreshed on reuse; the generated map remains cached.
+    removeGeneratedPlates(recipe)
     for _, legacy in ipairs(recipe.definition.legacyCachePaths or {}) do removeLegacy(recipe, legacy) end
     if not FS:fileExists(recipe.source .. 'info.json') then
       failWith('Missing source level: ' .. recipe.definition.sourceLevel)
@@ -330,12 +392,17 @@ local function generate()
     for _, build in ipairs(pending) do
       if token ~= generation then return end
       local recipe = build.recipe
-      removeGenerated(recipe)
+      removeGeneratedLevel(recipe)
       guihooks.trigger('toastrMsg', {type = 'info', title = 'Preparing ' .. recipe.definition.title,
         msg = 'Building the map from your installed source level.', config = {timeOut = 6000}})
       local files = copySourceFiles(recipe, jobHandle, build.provided, token)
       if not files or token ~= generation then return end
-      if mountGenerated(recipe) then finish(recipe, build.stamp, files) else failed = true end
+      copyDefaultLicensePlate(recipe)
+      if mountGenerated(recipe) then
+        finish(recipe, build.stamp, files)
+      else
+        failed = true
+      end
     end
     job = nil
     if failed then failWith('One or more proxy levels could not be prepared') end
@@ -510,7 +577,7 @@ end
 M.regenerate = function()
   generation = generation + 1
   job = nil
-  for _, recipe in ipairs(recipes) do removeGenerated(recipe) end
+  for _, recipe in ipairs(recipes) do removeGeneratedLevel(recipe) end
   generate()
 end
 -- Called after leaving generated levels; captured recipes survive the mod being unmounted.
@@ -520,7 +587,7 @@ M.removeGenerated = function()
   if #recipes == 0 then recipes = loadRecipes() end
   if FS:isMounted(MOUNT) then FS:unmount(MOUNT) end
   for _, recipe in ipairs(recipes) do
-    removeGenerated(recipe)
+    removeGeneratedLevel(recipe)
     for _, legacy in ipairs(recipe.definition.legacyCachePaths or {}) do removeLegacy(recipe, legacy) end
   end
   for level in pairs(generatedLevels) do

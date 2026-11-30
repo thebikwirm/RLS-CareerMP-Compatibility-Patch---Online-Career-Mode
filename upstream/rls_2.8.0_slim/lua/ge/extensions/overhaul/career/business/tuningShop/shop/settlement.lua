@@ -1,5 +1,9 @@
 -- Customer-job pricing, account postings and once-only settlement.
 -- Read terms, account helpers, accepting/declining and completing/abandoning jobs.
+local recordJob = require("overhaul/lib/progression/logbookFeed").register("overhaul.businessJobCompleted", {
+  title = "Customer job completed", label = "Business", icon = "checkmark"
+}, "career/business/tuningShop/shop/settlement.lua")
+
 local capabilities = require("overhaul/lib/platform/capabilities")
 local installer = {}
 
@@ -461,6 +465,9 @@ function installer.new(inputs)
       parts.proof.jobCompletion.clearLeaderboardEntry(businessId, jobId, fleetVehicleId)
       job.status = abandoned and "abandoned" or "completed"
       job.completedTime = os.time()
+      if not abandoned then
+        recordJob({detail = "Business account / Customer job " .. tostring(jobId), money = reward})
+      end
       overhaul_career_saveSystem.saveCurrent()
       finish(true)
     end)

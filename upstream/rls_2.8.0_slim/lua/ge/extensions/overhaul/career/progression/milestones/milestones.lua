@@ -1,6 +1,9 @@
 -- This Source Code Form is subject to the terms of the bCDDL, v. 1.1.
 -- If a copy of the bCDDL was not distributed with this
 -- file, You can obtain one at http://beamng.com/bCDDL-1.1.txt
+
+-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul
+-- RLS modifications: Copyright (C) RLS Modding
 -- Fork of stock lua/ge/extensions/career/modules/milestones/milestones.lua (BeamNG 0.40).
 -- Milestones core: reward helpers, progress, claims and the saved milestone list for the milestones screen.
 -- Keeps the stock layout on purpose so it still diffs against stock.
@@ -191,6 +194,20 @@ M.onOverhaulGetMilestones = onOverhaulGetMilestones
 -- common reward functions
 M.minorLinear = function(step) return {{attributeKey="money",rewardAmount=100*(step+1)}} end
 M.majorLinear = function(step) return {{attributeKey="money",rewardAmount=250*(step+1)}} end
+
+-- "30 s", "2 min" or "2 min 30 s" as a translatable label; the UI translates nested labels.
+M.durationLabel = function(seconds)
+  seconds = math.max(0, math.floor(seconds or 0))
+  local minutes, rest = math.floor(seconds / 60), seconds % 60
+  if minutes == 0 then return {txt="ui.career.milestones.duration.seconds", context={seconds = rest}} end
+  if rest == 0 then return {txt="ui.career.milestones.duration.minutes", context={minutes = minutes}} end
+  return {txt="ui.career.milestones.duration.minutesSeconds", context={minutes = minutes, seconds = rest}}
+end
+
+-- picks the singular or plural description key for a count
+M.countDescription = function(oneKey, manyKey, count)
+  return {txt = count == 1 and oneKey or manyKey, context = {count = count}}
+end
 
 M.colorGeneralGray = "var(--bng-cool-gray-700-rgb)"
 M.colorMissionBlue = "var(--bng-add-blue-500-rgb)"

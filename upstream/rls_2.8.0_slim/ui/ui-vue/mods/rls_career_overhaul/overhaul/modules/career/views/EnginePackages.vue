@@ -1,3 +1,7 @@
+<!-- RLS Career Overhaul · https://github.com/RLS-Modding/rls_career_overhaul ; additional permission: licenses/RLS-BeamNG-Permission.txt
+     Copyright (C) RLS Modding
+     SPDX-License-Identifier: AGPL-3.0-only -->
+
 <template>
   <ComputerWrapper title="Engine Packages" @back="close">
     <ComputerPanel class="engine-panel rls-house" v-bng-blur="1">
@@ -484,6 +488,7 @@ function certificationLabel(pkg) {
   if (pkg.certification?.status === "passed") return "Certified"
   if (pkg.certification?.status === "pending") return "Certifying"
   if (pkg.certification?.status === "failed") return "Failed"
+  if (pkg.certification?.status === "unknown") return "Rating unknown"
   return ""
 }
 
@@ -492,6 +497,7 @@ function certificationTone(pkg) {
 }
 
 function certificationSummary(pkg) {
+  if (pkg.certification?.status === "unknown") return certificationLine(pkg)
   if (pkg.certification?.status === "passed") return "Stress test passed — limits verified"
   if (pkg.certification?.status === "failed") return "Stress test failed — declared limit exceeded"
   return "Stress test in progress"
@@ -500,7 +506,9 @@ function certificationSummary(pkg) {
 function certificationLine(pkg) {
   const c = pkg.certification || {}
   if (c.status === "pending") return "Stress test running"
-  const limits = `${formatPower(c.estimatedSafePower)}, ${formatTorque(c.rating)} max`
+  if (c.status === "failed" && c.reason) return c.reason
+  if (c.status === "unknown") return c.reason || "Rating unknown: this engine mod does not provide a usable torque rating"
+  const limits = `${formatPower(c.estimatedSafePower)}, ${formatTorque(c.torqueLimit ?? c.rating)} max`
   return c.status === "failed" ? `Failed stress test: ${limits}` : `Stress-tested: ${limits}`
 }
 
@@ -729,7 +737,8 @@ onBeforeUnmount(() => {
   &.ok,
   &.passed { color: var(--ok-ink); }
   &.warn,
-  &.pending { color: var(--warn); }
+  &.pending,
+  &.unknown { color: var(--warn); }
   &.bad,
   &.failed { color: var(--bad); }
 }
@@ -822,7 +831,8 @@ onBeforeUnmount(() => {
   font-variant-numeric: tabular-nums;
   &.ok,
   &.passed { color: var(--ok-ink); }
-  &.pending { color: var(--warn); }
+  &.pending,
+  &.unknown { color: var(--warn); }
   &.bad,
   &.failed { color: var(--bad); }
 }

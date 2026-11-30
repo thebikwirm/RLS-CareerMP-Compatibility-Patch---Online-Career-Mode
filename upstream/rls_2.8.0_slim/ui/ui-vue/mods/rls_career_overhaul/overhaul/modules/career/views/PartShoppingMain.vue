@@ -284,8 +284,10 @@ onUnmounted(() => {
   border-bottom: 0;
   border-radius: var(--radius-control);
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 14px 40px rgba(0, 0, 0, 0.45);
+  // Same fill as the cart: a thinner fill turned the catalog light grey over bright garages
+  // while the pad was on the cart. The grey heading bar is the inactive cue.
   &.panel-inactive-controller {
-    background-color: rgba(21, 21, 23, 0.82);
+    background-color: rgba(21, 21, 23, 0.92);
     :deep(.heading::before) {
       background: rgba(255, 255, 255, 0.3);
     }
