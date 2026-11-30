@@ -14,6 +14,7 @@ from rls_280_vehicle_safety import patch_overhaul_mp_vehicle_safety
 from rls_280_start_diagnostics import patch_start_diagnostics
 from rls_280_profile_diagnostics import patch_rls_profile_diagnostics
 from rls_280_delivery_poi import patch_delivery_poi
+from rls_280_ui_loading import patch_ui_loading
 from rls_280_careermp_phone import patch_careermp_phone
 from rls_280_careermp_save import patch_pause_save
 from careermp_040_paint import patch_legacy_paint
@@ -48,6 +49,7 @@ def main() -> None:
     patch_start_diagnostics(rls)
     patch_rls_profile_diagnostics(rls)
     patch_delivery_poi(rls)
+    patch_ui_loading(rls)
     patch_careermp_phone(rls)
     patch_pause_save(rls)
     stage_careermp_040(client)
