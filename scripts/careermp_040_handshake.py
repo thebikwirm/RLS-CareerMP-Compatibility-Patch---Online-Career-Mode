@@ -72,16 +72,42 @@ end
 -- 248+ BeamMP resources may take minutes to activate before the map loads.
 local function careerMP040MissionLoaded()
   if worldReadyState ~= 2 or not (MPGameNetwork and MPCoreNetwork) then return false end
+  if not MPCoreNetwork.isMPSession or not MPCoreNetwork.isMPSession()
+      or not MPCoreNetwork.isGoingMPSession or MPCoreNetwork.isGoingMPSession()
+      or not MPGameNetwork.launcherConnected or not MPGameNetwork.launcherConnected() then return false end
   if type(getMissionFilename) ~= "function" then return false end
   local ok, mission = pcall(getMissionFilename)
   if not ok or type(mission) ~= "string" or mission == "" then return false end
-  if not mission:match("^/?levels/[^/]+/") then return false end
-  return FS and type(FS.fileExists) == "function" and FS:fileExists(mission)
+  local level = mission:match("^/?levels/([^/]+)/")
+  local server = MPCoreNetwork.getCurrentServer and MPCoreNetwork.getCurrentServer()
+  if not level or type(server) ~= "table" or type(server.map) ~= "string"
+      or server.map:gsub("^/", "") ~= mission:gsub("^/", "") then return false end
+  if not (scenetree and scenetree.findObject and scenetree.findObject("MissionGroup")) then return false end
+  if not (FS and type(FS.fileExists) == "function" and FS:fileExists(mission)) then return false end
+  if level:match("^rls_") then
+    local proxy = overhaul_world_levelProxy
+    if not proxy or type(proxy.careerMP040MapReady) ~= "function" then return false end
+    local proxyOk, ready = pcall(proxy.careerMP040MapReady, level)
+    if not proxyOk or ready ~= true then return false end
+  end
+  return true
+end
+
+-- All initial and recovery hello paths share the same mission/transport gate.
+local helloCooldown = 0
+local function careerMP040SendHello()
+  if modeConfirmed or not careerMP040MissionLoaded() or helloCooldown > 0
+      or type(TriggerServerEvent) ~= "function" then return false end
+  helloCooldown = 5
+  TriggerServerEvent("careerModeHello", jsonEncode({ protocol = 1, mode = "overhaul" }))
+  log("I", logTag, "CareerMP040 hello sent after valid mission and BeamMP transport")
+  return true
 end
 
 local reconnectHelloElapsed = 0
 local reconnectWaitLogged = false
 local function careerMP040ReconnectHello(dtReal)
+  helloCooldown = math.max(0, helloCooldown - (tonumber(dtReal) or 0))
   if modeConfirmed then
     reconnectHelloElapsed = 0
     reconnectWaitLogged = false
@@ -107,8 +133,7 @@ local function careerMP040ReconnectHello(dtReal)
     .. " MPGameNetwork=" .. type(MPGameNetwork)
     .. " MPCoreNetwork=" .. type(MPCoreNetwork)
     .. " TriggerServerEvent=" .. type(TriggerServerEvent))
-  log("I", logTag, "CareerMP040 reconnect negotiation hello; awaiting server mode config")
-  TriggerServerEvent("careerModeHello", jsonEncode({ protocol = 1, mode = "overhaul" }))
+  careerMP040SendHello()
 end
 
 local function sendOverhaulReady()
@@ -137,7 +162,7 @@ end
             raise RuntimeError(f"Custom CareerMP sync event call sites changed (found {post.count(old)})")
         post = post.replace(
             old,
-            'TriggerServerEvent("careerModeHello", jsonEncode({ protocol = 1, mode = "overhaul" }))',
+            'careerMP040SendHello()',
         )
         source = pre + "local function rxCareerSync(data)" + post
         hook = '\tAddEventHandler("rxCareerSync", rxCareerSync)'
@@ -151,7 +176,7 @@ end
         source = source.replace(tick, '''local function onUpdate(dtReal, dtSim, dtRaw)
   careerMP040ReconnectHello(dtReal)
   sendOverhaulReady()
-  if not careerMP040RlsReady() then return end
+  if not careerMP040MissionLoaded() or not careerMP040RlsReady() then return end
   -- RLS accepts the start request before its job-based profile activation
   -- completes. Do not invoke CareerMP's retry worker during that interval.
   local rlsMode = type(extensions) == "table" and rawget(extensions, "overhaul_shell_gameMode")
@@ -169,7 +194,8 @@ end
 \tsyncRequested = false
   modeConfirmed = false
   modeReadySent = false
-  reconnectHelloElapsed = 0''', 1)
+  reconnectHelloElapsed = 0
+  helloCooldown = 0''', 1)
         sync = '''local function rxCareerSync(data)
 \tclientConfig = jsonDecode(data)'''
         if source.count(sync) != 1:
@@ -185,8 +211,7 @@ end
 
     old = '''\t\tTriggerServerEvent("careerSyncRequested", "")
 \t\tsyncRequested = true'''
-    new = '''\t\tTriggerServerEvent("careerModeHello", jsonEncode({ protocol = 1, mode = "overhaul" }))
-\t\tsyncRequested = true'''
+    new = '''\t\tif careerMP040SendHello() then syncRequested = true end'''
     if source.count(old) != 1:
         raise RuntimeError("CareerMP world ready handshake changed")
     source = source.replace(old, new, 1)
@@ -201,7 +226,7 @@ end
     source = source.replace(tick, '''local function onUpdate(dtReal, dtSim, dtRaw)
   careerMP040ReconnectHello(dtReal)
   sendOverhaulReady()
-  if not careerMP040RlsReady() then return end
+  if not careerMP040MissionLoaded() or not careerMP040RlsReady() then return end
   -- RLS accepts the start request before its job-based profile activation
   -- completes. Do not invoke CareerMP's retry worker during that interval.
   local rlsMode = type(extensions) == "table" and rawget(extensions, "overhaul_shell_gameMode")
@@ -219,7 +244,8 @@ end
 \tsyncRequested = false
   modeConfirmed = false
   modeReadySent = false
-  reconnectHelloElapsed = 0''', 1)
+  reconnectHelloElapsed = 0
+  helloCooldown = 0''', 1)
     sync = '''local function rxCareerSync(data)
 \tclientConfig = jsonDecode(data)'''
     if source.count(sync) != 1:
