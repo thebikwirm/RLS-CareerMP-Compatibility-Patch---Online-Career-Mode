@@ -55,7 +55,7 @@ def generate(source: Path, info: Path, output: Path) -> Path:
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--server-root", type=Path, default=Path("D:/beamng_server"))
+    p.add_argument("--server-root", type=Path, default=Path("D:/beamng_server_west"))
     p.add_argument("--info-json", type=Path, required=True)
     p.add_argument("--install", action="store_true",
                    help="Install or replace the metadata ZIP; full RLS stays untouched")
