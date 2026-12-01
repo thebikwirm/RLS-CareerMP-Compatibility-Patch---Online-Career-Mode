@@ -20,7 +20,7 @@ from rls_280_profile_diagnostics import patch_rls_profile_diagnostics
 from rls_280_delivery_poi import patch_delivery_poi
 from rls_280_ui_loading import patch_ui_loading
 from rls_280_phone_marketplace import patch_phone_marketplace
-from rls_280_careermp_phone import patch_careermp_phone
+from rls_280_careermp_phone import PHONE_FILES, patch_careermp_phone, patch_staged_banking
 from rls_280_careermp_save import patch_pause_save
 from careermp_040_paint import patch_legacy_paint
 from careermp_040 import stage_careermp_040, patch_careermp_040_overhaul_adapter, verify_rls_280_mode
@@ -33,11 +33,9 @@ from careermp_040_server import patch_server
 
 RLS_NAME = "rls_career_overhaul_v2.8.1.zip"
 BASE_RLS = re.compile(r"^rls_career_overhaul_v\d.*\.zip$", re.I)
-PHONE_FILES = {"gameplay/overhaul/phone/apps/careermp-online.json",
-               "ui/ui-vue/mods/careermp/phone/CareerMPHome.vue"}
 
 def read_rls_source(path: Path) -> dict[str, bytes]:
-    # Only load the Lua sources and two generated phone paths. The full
+    # Only load the Lua sources and reserved generated phone paths. The full
     # distribution can be large; its assets stay in the original ZIP.
     if path.name.lower() != RLS_NAME.lower():
         raise RuntimeError("Expected original RLS 2.8.1 archive: " + RLS_NAME)
@@ -98,6 +96,7 @@ def main() -> None:
         shutil.copytree(args.resources_root, staged, dirs_exist_ok=True,
                         ignore=lambda directory, names: [n for n in names if BASE_RLS.fullmatch(n)])
         write_zip(staged / "Client" / "CareerMP.zip", client, engine="python")
+        patch_staged_banking(staged / "Client" / "CareerMPBanking.zip")
         target = staged / "Server" / "CareerMP" / "careerMP.lua"
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(server, encoding="utf-8")
