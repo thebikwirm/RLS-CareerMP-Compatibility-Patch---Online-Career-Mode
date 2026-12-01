@@ -236,11 +236,18 @@ M.careerMP040TravelDiagnostics = travelDiagnostics
 
 local function switchMap(levelName)
   if isMultiplayerTravel() then
-    return refuseTravel(levelName, "Multiplayer destinations are available for inspection. Server handoff is not enabled yet; local map switching would disconnect the session.")
+    local net = MPCoreNetwork
+    local directory = careerMPEnabler and careerMPEnabler.getMapServers and careerMPEnabler.getMapServers()
+    if not net.careerMP040PrepareTravel or not net.careerMP040CommitTravel then
+      return refuseTravel(levelName, "Update the BeamMP performance client to enable server travel.")
+    end
+    if not directory or not directory.maps or not directory.maps[levelName] or directory.currentMap == levelName then
+      return refuseTravel(levelName, "This destination is not enabled on the connected server.")
+    end
   end""", "travel request and diagnostics")
     source = replace_once(source, "local function resolveTravelBlockers(levelName)", """local function resolveTravelBlockers(levelName)
   if isMultiplayerTravel() then
-    return refuseTravel(levelName, "Server handoff is not enabled yet. Existing jobs and rentals have not been cancelled.")
+    return refuseTravel(levelName, "Finish or cancel your existing jobs and rentals before multiplayer travel.")
   end""", "protect travel obligations")
     source = replace_once(source, "local entering = data.event == \"enter\"", """local entering = data.event == "enter"
   if isMultiplayerTravel() and subjectId == tonumber(be:getPlayerVehicleID(0)) then
@@ -251,16 +258,153 @@ local function switchMap(levelName)
     local ok, err = pcall(travelDiagnostics)
     if not ok then log("W", "CareerMP040", "Map travel diagnostic failed: " .. tostring(err)) end
   end""", "travel scene activation")
+    source = replace_once(source, "M.onUiReady = publishStagingData", """M.onCareerMP040TravelFailed = function()
+  switchInProgress = false
+  publishStagingData()
+end
+
+M.onUiReady = publishStagingData""", "travel failure panel recovery")
     return source
 
 def patch_travel_transition(source: str) -> str:
-    if "-- CareerMP040 refuse unsafe local travel" in source:
+    """Reuse native staged travel and save lifecycle; replace local level load with process exit."""
+    if "-- CareerMP040 restart-based server travel" in source:
         return source
-    return replace_once(source, "local function switchCareerLevel(nextLevel)", """local function switchCareerLevel(nextLevel)
-    -- CareerMP040 refuse unsafe local travel
+    source = replace_once(source, """    local compatibleMaps = overhaul_world_maps.getCompatibleMaps() or nil""", """    -- CareerMP040 restart-based server travel
     if MPCoreNetwork and MPCoreNetwork.isMPSession and MPCoreNetwork.isMPSession() then
-      return false, "Multiplayer travel requires a server handoff; local career level switching is disabled."
-    end""", "career transition guard")
+      local net = MPCoreNetwork
+      local saves = overhaul_career_saveSystem
+      local directory = careerMPEnabler and careerMPEnabler.getMapServers and careerMPEnabler.getMapServers()
+      if not net.careerMP040PrepareTravel or not net.careerMP040CommitTravel or not net.careerMP040CancelTravel then
+        return "Update the BeamMP performance client before travelling."
+      end
+      if not directory or directory.currentMap ~= getCurrentLevelIdentifier()
+          or not directory.maps or not directory.maps[nextLevel] then
+        return "Destination is not available in the connected server's map directory."
+      end
+      if not saves or not saves.isSavePending or saves.isSavePending() then
+        return "Wait for the current career save to complete before travelling."
+      end
+      -- The remote map need not be mounted in the source session.
+      return nil
+    end
+    local compatibleMaps = overhaul_world_maps.getCompatibleMaps() or nil""", "remote travel eligibility")
+    source = replace_once(source, """    session.levelSwitchSequence = session.levelSwitchSequence + 1
+    session.levelSwitch = {""", """    local serverHandoff = MPCoreNetwork and MPCoreNetwork.isMPSession and MPCoreNetwork.isMPSession() == true
+    if serverHandoff then
+      local ok, accepted, reason = pcall(MPCoreNetwork.careerMP040PrepareTravel, nextLevel)
+      if not ok or accepted ~= true then
+        return false, tostring(ok and reason or accepted)
+      end
+      guihooks.trigger("toastrMsg", {type="info", title="Server travel", msg="Saving the staged vehicles and career. BeamNG will close after the checkpoint; launch BeamMP again to arrive."})
+    end
+    session.levelSwitchSequence = session.levelSwitchSequence + 1
+    session.levelSwitch = {
+      serverHandoff = serverHandoff == true,""", "prepare server travel")
+    source = replace_once(source, """    extensions.hook("onOverhaulPrepareCareerLevelSwitch", currentLevel, nextLevel)
+    extensions.hook("onOverhaulBeforeCareerLevelSwitch", currentLevel, nextLevel)
+    travel.startLevelSwitchSaveWatchdog(session.levelSwitchSequence)
+    -- Leaving the map requires a checkpoint even when periodic autosaves are disabled.
+    require("overhaul/lib/save/store").bind(overhaul_career_saveSystem).request("career:levelSwitch", nil, {force = true, manual = true})
+    overhaul_career_saveSystem.flushSaveForExit(function() context.module.onOverhaulSaveFinished() end)
+    return true""", """    local function requestCheckpoint()
+      extensions.hook("onOverhaulPrepareCareerLevelSwitch", currentLevel, nextLevel)
+      extensions.hook("onOverhaulBeforeCareerLevelSwitch", currentLevel, nextLevel)
+      travel.startLevelSwitchSaveWatchdog(session.levelSwitchSequence)
+      -- The RLS save owns general.level, justSwitched, inventory and the manifest.
+      local accepted = require("overhaul/lib/save/store").bind(overhaul_career_saveSystem).request("career:levelSwitch", nil, {force = true, manual = true})
+      if serverHandoff and accepted ~= true then error("Travel checkpoint was not accepted") end
+      overhaul_career_saveSystem.flushSaveForExit(function() context.module.onOverhaulSaveFinished() end, serverHandoff and false or nil)
+    end
+    if serverHandoff then
+      local ok, err = xpcall(requestCheckpoint, debug.traceback)
+      if not ok then
+        -- A capture may already be running. Never cancel its destination
+        -- while a snapshot is still being committed.
+        if overhaul_career_saveSystem.isSavePending() then
+          log("E", "CareerMP040", "Travel checkpoint request raised while save pending: " .. tostring(err))
+          return true
+        end
+        travel.failLevelSwitch(tostring(err), true)
+        return false, tostring(err)
+      end
+    else
+      requestCheckpoint()
+    end
+    return true""", "travel checkpoint admission")
+    # Lua's a and false or nil always returns nil; explicitly pass false for MP.
+    source = source.replace(
+        '      overhaul_career_saveSystem.flushSaveForExit(function() context.module.onOverhaulSaveFinished() end, serverHandoff and false or nil)',
+        '      if serverHandoff then\n        overhaul_career_saveSystem.flushSaveForExit(function() context.module.onOverhaulSaveFinished() end, false)\n      else\n        overhaul_career_saveSystem.flushSaveForExit(function() context.module.onOverhaulSaveFinished() end)\n      end', 1)
+    source = replace_once(source, """      if overhaul_career_saveSystem.isSavePending() then return end
+      session.levelSwitch.phase = "loadingLevel" """.rstrip(), """      if overhaul_career_saveSystem.isSavePending() then return end
+      if session.levelSwitch.serverHandoff then
+        -- Never call startFreeroam or BeamMP.leaveServer for server travel.
+        -- The native save has completed; verify its durable destination
+        -- and vehicle manifest before stopping the career.
+        local net = MPCoreNetwork
+        local ok, committed, reason = pcall(net.careerMP040CommitTravel, session.levelSwitch.destination)
+        session.levelSwitch.phase = "restartPending"
+        local verified = ok and committed == true
+        if not verified then
+          log("E", "CareerMP040", "Travel verification failed: " .. tostring(ok and reason or committed))
+        end
+        local sequence = session.levelSwitch.sequence
+        core_jobsystem.create(function(job)
+          job.sleep(0.01)
+          if not session.levelSwitch or session.levelSwitch.sequence ~= sequence then return end
+          local stopped, err = pcall(deactivateCareer, false)
+          if not stopped or session.active then
+            log("E", "CareerMP040", "Travel career stop failed: " .. tostring(err))
+            guihooks.trigger("toastrMsg", {type="error", title="Map travel", msg="Close BeamNG and check the travel log before continuing."})
+            return
+          end
+          if not verified then
+            guihooks.trigger("toastrMsg", {type="error", title="Travel verification failed", msg="The source career was stopped. Close BeamNG and inspect the log before continuing."})
+            return
+          end
+          log("I", "CareerMP040", "Travel checkpoint verified; exiting without hot mod cleanup")
+          -- The normal process exit closes the launcher connection. No
+          -- level change or mod-manager cleanup is requested here.
+          local exited, exitError = pcall(quit)
+          if not exited then
+            log("E", "CareerMP040", "Game exit failed: " .. tostring(exitError))
+            guihooks.trigger("toastrMsg", {type="warning", title="Travel saved", msg="Close BeamNG and relaunch BeamMP to continue."})
+          end
+        end)
+        return
+      end
+      session.levelSwitch.phase = "loadingLevel" """.rstrip(), "intercept committed travel before local map load")
+    source = replace_once(source, """        failLevelSwitch("Career save did not finish within " .. tostring(LEVEL_SWITCH_SAVE_TIMEOUT) .. " seconds")""", """        if session.levelSwitch.serverHandoff then
+          -- Cancelling an in-flight destination capture could leave a
+          -- committed travel snapshot while the source career resumes.
+          log("W", "CareerMP040", "Travel save still pending; refusing to unload or cancel mid-capture")
+          guihooks.trigger("toastrMsg", {type="warning", title="Travel waiting for save", msg="Check the save status. The game will not change servers until the checkpoint finishes."})
+        else
+          failLevelSwitch("Career save did not finish within " .. tostring(LEVEL_SWITCH_SAVE_TIMEOUT) .. " seconds")
+        end""", "travel save watchdog")
+    source = replace_once(source, """  local function failLevelSwitch(reason)
+    reason = tostring(reason or "Unknown map travel failure")""", """  local function failLevelSwitch(reason, skipManifestCleanup)
+    reason = tostring(reason or "Unknown map travel failure")
+    if session.levelSwitch and session.levelSwitch.serverHandoff then
+      local net = MPCoreNetwork
+      local ok, cancelled = pcall(net.careerMP040CancelTravel)
+      if not ok or cancelled ~= true then
+        -- If a destination was already committed, retain the ticket and
+        -- do not let a retry write a source-map snapshot over that save.
+        session.levelSwitch.phase = "restartPending"
+        context.blockInputActions(true)
+        log("E", "CareerMP040", "Could not cancel travel safely: " .. reason)
+        guihooks.trigger("toastrMsg", {type="error", title="Travel recovery required", msg="Close BeamNG and check the last committed save before continuing."})
+        return
+      end
+      if not skipManifestCleanup then
+        local inventory = overhaul_career_garage_inventory
+        if inventory and inventory.clearPreparedMapTravel then inventory.clearPreparedMapTravel() end
+        extensions.hook("onCareerMP040TravelFailed")
+      end
+    end""", "cancel failed server travel")
+    return source
 
 def patch_ui_loading(entries: dict[str, bytes]) -> None:
     for path, patch in ((ROUTES, patch_routes), (HOST, patch_host), (PROXY, patch_proxy),
