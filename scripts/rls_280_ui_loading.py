@@ -43,8 +43,9 @@ local queuedEvents = 0
 
 -- CareerMP040 coalesced UI route refresh
 local function joining()
-  return MPCoreNetwork and MPCoreNetwork.isGoingMPSession
-    and MPCoreNetwork.isGoingMPSession()
+  return MPCoreNetwork and (
+    (MPCoreNetwork.isGoingMPSession and MPCoreNetwork.isGoingMPSession())
+    or (MPCoreNetwork.careerMP040IsLeaving and MPCoreNetwork.careerMP040IsLeaving()))
 end""", "route state")
     source = replace_once(source, """  declarations = nil
   local success = disable()""", """  declarations = nil
@@ -76,7 +77,7 @@ end
 local function onModChange()
   if joining() or pendingRefresh then
     if not pendingRefresh then
-      log("I", "RLSCareerMP040", "Coalescing RLS UI route refreshes during multiplayer join")
+      log("I", "RLSCareerMP040", "Coalescing RLS UI route refreshes during multiplayer transition")
     end
     pendingRefresh = true
     refreshQuiet = 0
