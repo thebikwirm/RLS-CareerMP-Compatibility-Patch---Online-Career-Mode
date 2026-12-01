@@ -110,6 +110,8 @@ def main() -> None:
     parser.add_argument("--server-root", type=Path, required=True)
     parser.add_argument("--build-root", type=Path, required=True)
     parser.add_argument("--patch-rls", action="store_true")
+    parser.add_argument("--map-directory-template", type=Path, help="Initial map directory for this server only")
+    parser.add_argument("--previous-server-root", type=Path, help="Recognize a relocated archive only by exact recorded deployment hash")
     parser.add_argument("--dry-run", action="store_true", help="Validate and list changes without installing")
     args = parser.parse_args()
     server = args.server_root.resolve()
@@ -150,7 +152,7 @@ def main() -> None:
     # Install the map directory template only on first deployment. Each
     # server has its own currentMap and operator-specified endpoints.
     directory_relative = Path("Resources/Server/CareerMP/config/mapServers.json")
-    directory_source = build / directory_relative
+    directory_source = args.map_directory_template or (build / directory_relative)
     directory_target = server / directory_relative
     if directory_target.is_symlink() or any(p.is_symlink() for p in directory_target.parents):
         parser.error(f"Symlink map directory refused: {directory_target}")
@@ -189,9 +191,14 @@ def main() -> None:
             for record_path in (build / "deployment-backups").glob("*/manifest.json"):
                 try:
                     record = json.loads(record_path.read_text(encoding="utf-8"))
-                    if record.get("status") == "installed" and record.get("server") == str(server):
+                    known_targets = {str(server): str(target)}
+                    if args.previous_server_root:
+                        previous = args.previous_server_root.resolve()
+                        known_targets[str(previous)] = str(previous / target.relative_to(server))
+                    recorded_root = record.get("server")
+                    if record.get("status") == "installed" and recorded_root in known_targets:
                         previously_installed = any(
-                            item.get("destination") == str(target) and item.get("after_sha256") == current_digest
+                            item.get("destination") == known_targets[recorded_root] and item.get("after_sha256") == current_digest
                             for item in record.get("changes", []))
                         if previously_installed:
                             break
