@@ -18,6 +18,8 @@ import shutil
 import tempfile
 import zipfile
 
+from rls_280_careermp_phone import PHONE_FILES
+
 RLS_NAME = "rls_career_overhaul_v2.8.1.zip"
 BASE_RLS = re.compile(r"^rls_career_overhaul_v\d.*\.zip$", re.I)
 SERVER_SUFFIXES = {".lua"}
@@ -68,13 +70,12 @@ def prepare_rls(archive: Path, overlay: Path, tmpdir: Path, manifest: dict, prev
                 raise RuntimeError("RLS server source differs from pristine 2.8.1 build: " + name)
 
     missing = sorted(changes.keys() - existing)
-    # New phone files are an intentional addition to the full RLS ZIP. Other
-    # unknown overlay paths still indicate a mismatched archive/source.
-    allowed_additions = {
-        "gameplay/overhaul/phone/apps/careermp-online.json",
-        "ui/ui-vue/mods/careermp/phone/CareerMPHome.vue",
-    }
-    unexpected = sorted(set(missing) - allowed_additions)
+    # Share the exact generated-file registry with the phone builder.
+    # Even a reserved phone path may only be added if it was absent from
+    # the pristine source; never treat a missing original as a new file.
+    unexpected = sorted(name for name in missing
+                        if name not in PHONE_FILES
+                        or manifest["files"][name]["original_sha256"] is not None)
     if unexpected:
         raise RuntimeError("RLS target mismatches source; missing: " + ", ".join(unexpected[:12]))
     if len(existing) <= len(changes) + 5:
