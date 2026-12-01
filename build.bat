@@ -5,7 +5,10 @@ cd /d "%~dp0"
 rem BeamNG 0.40 / RLS 2.8.1 + CareerMP experimental builder.
 rem Server deployment backs up replaced files; installed BeamMP remains untouched.
 set "BUILDROOT=%~dp0built-040-rls281"
-set "SERVER=D:\beamng_server"
+set "SERVER=D:\beamng_server_west"
+set "SERVER_EAST=D:\beamng_server_east"
+rem Set this to your LAN IP or DNS name for players on other computers.
+if not defined CAREERMP_SERVER_ADDRESS set "CAREERMP_SERVER_ADDRESS=127.0.0.1"
 set "RLS=%~dp0Resources\Client\rls_career_overhaul_v2.8.1.zip"
 set "CAREERMP=%~dp0Resources\Client\CareerMP.zip"
 set "SERVER_LUA=%~dp0Resources\Server\CareerMP\careerMP.lua"
@@ -96,12 +99,13 @@ if errorlevel 1 goto :fail
 
 echo.
 echo ==========================================
-echo  DEPLOYING TO %SERVER%
+echo  DEPLOYING TO WEST AND EAST
 echo ==========================================
-python scripts\deploy_server_040.py ^
-  --server-root "%SERVER%" ^
+echo   %SERVER%
+echo   %SERVER_EAST%
+python scripts\deploy_multiserver_040.py ^
   --build-root "%BUILDROOT%" ^
-  --patch-rls
+  --address "%CAREERMP_SERVER_ADDRESS%"
 if errorlevel 1 goto :deploy_fail
 
 echo.
@@ -120,7 +124,7 @@ echo.
 echo IMPORTANT: RLS PATCH_ONLY is NOT a complete RLS mod.
 echo Deployment patches the existing FULL server RLS 2.8.1 ZIP after preflight.
 echo Back up your BeamNG and server saves before any testing.
-echo Server resources installed; backups and manifest saved in %BUILDROOT%\deployment-backups.
+echo Both servers installed; backups and manifests saved in %BUILDROOT%\deployment-backups.
 echo.
 pause
 exit /b 0
@@ -128,7 +132,7 @@ exit /b 0
 :deploy_fail
 echo.
 echo ==========================================
-echo  DEPLOYMENT FAILED - CHECK BACKUPS
+echo  DEPLOYMENT FAILED - CHECK BOTH SERVERS AND BACKUPS
 echo ==========================================
 pause
 exit /b 1
