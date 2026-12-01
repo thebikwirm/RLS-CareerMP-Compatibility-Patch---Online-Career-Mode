@@ -52,8 +52,36 @@ level ID and endpoint of your installed second server):
 - Addresses and ports are visible to connected players. Never put secrets
   in the directory.
 
-This is directory discovery only. It does not prove a destination is
-online, start another BeamMP instance, change its Map or Port, connect
-automatically, transfer saves/vehicles, or synchronize the economy.
-The safe departure and transfer protocol must be tested and implemented
-before enabling automatic map travel.
+## Saved-map join redirect (experimental)
+
+With the directory enabled, the CareerMP profile selector checks the RLS
+newest valid save's career/general.json level before attempting activation.
+A new profile without a folder may start on the connected map. An existing
+profile with no valid save or no known map is refused rather than recreated.
+
+If the saved map differs, the patched BeamMP client leaves the wrong server
+without starting the career, ends the game mode, cleans resources and reloads
+Lua. It then connects once to the configured destination with the ordinary
+mod security prompt still enabled. On arrival the same selected profile and
+saved map must match; automatic redirect loops are refused.
+
+Use the same serverSaveName (if using server-selected profiles) on every
+participating server, or select the same existing local profile on the client.
+Do not create separate East and West career profiles for the same character.
+Keep the map directory consistent across servers and use reachable endpoints.
+If the saved map is missing/disabled, the patched client is absent, or the
+destination disagrees, career activation is blocked rather than writing a
+new save. Manual connection remains possible.
+
+After git pull, build.bat updates both servers, and
+prepare_beammp_perf_test.bat option 3 installs the required v7 client.
+Test first with a disposable profile: save on West, leave safely, join East,
+check it redirects to West and loads the exact same profile; then test in
+the other direction once a valid East save exists. A clean Lua reload and
+successful destination handshake are required. In-game testing is pending.
+
+This does not yet implement intentional RLS map travel, destination
+availability checks, vehicle transfer, a server-authoritative location
+database, or shared economy synchronization. Saved-map admission is
+client-side and intended for ordinary players on trusted servers, not an
+anti-cheat or account-wide authority.
