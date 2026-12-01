@@ -180,9 +180,93 @@ return M"""
                           "  if job then return false, 'generating' end\n  local current = M.getStatus()", 1)
     return replace_once(source, "return M", api, "level proxy public API")
 
+
+MAPS = "lua/ge/extensions/overhaul/world/maps.lua"
+TRAVEL = "lua/ge/extensions/overhaul/career/garage/switchMap.lua"
+TRANSITIONS = "lua/ge/extensions/overhaul/career/start/transitions.lua"
+
+def patch_travel_maps(source: str) -> str:
+    if "-- CareerMP040 server travel destinations" in source:
+        return source
+    return replace_once(source, "local function getOtherAvailableMaps()", """local function getOtherAvailableMaps()
+  -- CareerMP040 server travel destinations
+  if MPCoreNetwork and MPCoreNetwork.isMPSession and MPCoreNetwork.isMPSession() then
+    local directory = careerMPEnabler and careerMPEnabler.getMapServers and careerMPEnabler.getMapServers()
+    local destinations = {}
+    if type(directory) == "table" and directory.currentMap == getCurrentLevelIdentifier()
+        and type(directory.maps) == "table" then
+      for id, entry in pairs(directory.maps) do
+        if id ~= directory.currentMap and type(entry) == "table" and entry.enabled ~= false
+            and type(entry.name) == "string" and entry.name ~= "" then
+          destinations[id] = entry.name
+        end
+      end
+    end
+    return destinations
+  end""", "server destination catalog")
+
+def patch_travel_panel(source: str) -> str:
+    if "-- CareerMP040 travel scene diagnostics" in source:
+        return source
+    source = replace_once(source, "local function switchMap(levelName)", """-- CareerMP040 travel scene diagnostics
+local function isMultiplayerTravel()
+  return MPCoreNetwork and MPCoreNetwork.isMPSession and MPCoreNetwork.isMPSession()
+end
+
+local function travelDiagnostics()
+  local level = getCurrentLevelIdentifier()
+  local trigger = levelData.travelTrigger()
+  local gate = scenetree and scenetree.findObject("Level Gate")
+  local destinations = overhaul_world_maps and overhaul_world_maps.getOtherAvailableMaps()
+  local names = {}
+  for id, name in pairs(destinations or {}) do names[#names + 1] = id .. "=" .. tostring(name) end
+  table.sort(names)
+  local result = {
+    level = level, triggerPresent = trigger ~= nil, gatePresent = gate ~= nil,
+    triggerPosition = trigger and tostring(trigger:getPosition()) or "missing",
+    destinations = table.concat(names, ", "),
+    panelActive = panelActive, walkingInside = walkingInside,
+  }
+  log("I", "CareerMP040", "Map travel scene: level=" .. tostring(level)
+    .. " switchMaps=" .. tostring(result.triggerPresent) .. " Level Gate=" .. tostring(result.gatePresent)
+    .. " position=" .. result.triggerPosition .. " destinations=" .. result.destinations)
+  return result
+end
+M.careerMP040TravelDiagnostics = travelDiagnostics
+
+local function switchMap(levelName)
+  if isMultiplayerTravel() then
+    return refuseTravel(levelName, "Multiplayer destinations are available for inspection. Server handoff is not enabled yet; local map switching would disconnect the session.")
+  end""", "travel request and diagnostics")
+    source = replace_once(source, "local function resolveTravelBlockers(levelName)", """local function resolveTravelBlockers(levelName)
+  if isMultiplayerTravel() then
+    return refuseTravel(levelName, "Server handoff is not enabled yet. Existing jobs and rentals have not been cancelled.")
+  end""", "protect travel obligations")
+    source = replace_once(source, "local entering = data.event == \"enter\"", """local entering = data.event == "enter"
+  if isMultiplayerTravel() and subjectId == tonumber(be:getPlayerVehicleID(0)) then
+    log("I", "CareerMP040", "Map travel trigger player " .. data.event .. " subject=" .. tostring(subjectId))
+  end""", "travel trigger event")
+    source = replace_once(source, "function M.onOverhaulActive(active)", """function M.onOverhaulActive(active)
+  if active and isMultiplayerTravel() then
+    local ok, err = pcall(travelDiagnostics)
+    if not ok then log("W", "CareerMP040", "Map travel diagnostic failed: " .. tostring(err)) end
+  end""", "travel scene activation")
+    return source
+
+def patch_travel_transition(source: str) -> str:
+    if "-- CareerMP040 refuse unsafe local travel" in source:
+        return source
+    return replace_once(source, "local function switchCareerLevel(nextLevel)", """local function switchCareerLevel(nextLevel)
+    -- CareerMP040 refuse unsafe local travel
+    if MPCoreNetwork and MPCoreNetwork.isMPSession and MPCoreNetwork.isMPSession() then
+      return false, "Multiplayer travel requires a server handoff; local career level switching is disabled."
+    end""", "career transition guard")
+
 def patch_ui_loading(entries: dict[str, bytes]) -> None:
-    for path, patch in ((ROUTES, patch_routes), (HOST, patch_host), (PROXY, patch_proxy)):
+    for path, patch in ((ROUTES, patch_routes), (HOST, patch_host), (PROXY, patch_proxy),
+                        (MAPS, patch_travel_maps), (TRAVEL, patch_travel_panel),
+                        (TRANSITIONS, patch_travel_transition)):
         if path not in entries:
             raise RuntimeError("Missing required RLS source: " + path)
         entries[path] = patch(entries[path].decode("utf-8-sig")).encode("utf-8")
-    print("PASS: RLS route coalescing, FRE guard and per-target map readiness")
+    print("PASS: RLS route coalescing, FRE guard, map readiness and server travel discovery")
