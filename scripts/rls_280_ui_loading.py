@@ -244,6 +244,10 @@ local function switchMap(levelName)
     if not directory or not directory.maps or not directory.maps[levelName] or directory.currentMap == levelName then
       return refuseTravel(levelName, "This destination is not enabled on the connected server.")
     end
+    local saves = overhaul_career_saveSystem
+    if not saves or not saves.isSavePending or saves.isSavePending() then
+      return refuseTravel(levelName, "Wait for the current save to finish before staging travel.")
+    end
   end""", "travel request and diagnostics")
     source = replace_once(source, "local function resolveTravelBlockers(levelName)", """local function resolveTravelBlockers(levelName)
   if isMultiplayerTravel() then
@@ -312,9 +316,16 @@ def patch_travel_transition(source: str) -> str:
       extensions.hook("onOverhaulBeforeCareerLevelSwitch", currentLevel, nextLevel)
       travel.startLevelSwitchSaveWatchdog(session.levelSwitchSequence)
       -- The RLS save owns general.level, justSwitched, inventory and the manifest.
+      -- For multiplayer settle before capture, then wait for the real save
+      -- completion hook. Do not register a generic exit continuation, which
+      -- RLS can later execute on its "continue without saving" path.
+      if serverHandoff then extensions.hook("onOverhaulBeforeSaveExit") end
       local accepted = require("overhaul/lib/save/store").bind(overhaul_career_saveSystem).request("career:levelSwitch", nil, {force = true, manual = true})
-      if serverHandoff and accepted ~= true then error("Travel checkpoint was not accepted") end
-      overhaul_career_saveSystem.flushSaveForExit(function() context.module.onOverhaulSaveFinished() end, serverHandoff and false or nil)
+      if serverHandoff then
+        if accepted ~= true then error("Travel checkpoint was not accepted") end
+      else
+        overhaul_career_saveSystem.flushSaveForExit(function() context.module.onOverhaulSaveFinished() end)
+      end
     end
     if serverHandoff then
       local ok, err = xpcall(requestCheckpoint, debug.traceback)
@@ -332,10 +343,6 @@ def patch_travel_transition(source: str) -> str:
       requestCheckpoint()
     end
     return true""", "travel checkpoint admission")
-    # Lua's a and false or nil always returns nil; explicitly pass false for MP.
-    source = source.replace(
-        '      overhaul_career_saveSystem.flushSaveForExit(function() context.module.onOverhaulSaveFinished() end, serverHandoff and false or nil)',
-        '      if serverHandoff then\n        overhaul_career_saveSystem.flushSaveForExit(function() context.module.onOverhaulSaveFinished() end, false)\n      else\n        overhaul_career_saveSystem.flushSaveForExit(function() context.module.onOverhaulSaveFinished() end)\n      end', 1)
     source = replace_once(source, """      if overhaul_career_saveSystem.isSavePending() then return end
       session.levelSwitch.phase = "loadingLevel" """.rstrip(), """      if overhaul_career_saveSystem.isSavePending() then return end
       if session.levelSwitch.serverHandoff then
