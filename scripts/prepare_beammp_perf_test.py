@@ -629,6 +629,215 @@ def seed_local_map_directory(source: Path) -> None:
     except (OSError, ValueError, TypeError, KeyError) as exc:
         print(f"NOTE: prejoin map directory not provisioned: {exc}")
 
+def patch_intentional_map_travel(network: str) -> str:
+    """Restart-based handoff: no hot resource unload, no direct edits to saves."""
+    marker = "-- CareerMP040 committed map travel"
+    if marker in network:
+        return network
+
+    def replace(old: str, new: str) -> None:
+        nonlocal network
+        if network.count(old) != 1:
+            raise RuntimeError("Unexpected intentional travel anchor: " + old[:100])
+        network = network.replace(old, new, 1)
+
+    replace("local function readPrejoinMap(ip, port)", """-- CareerMP040 committed map travel
+local travelFile = "/settings/rls_careermp_pending_travel.json"
+local travelExiting = false
+local travelStartupChecked = false
+local travelTicket
+
+local function readTravelTicket()
+    local ok, r = pcall(jsonReadFile, travelFile)
+    if ok and validCareerRedirect(r) and type(r.source) == "string"
+        and r.source:match("^[%w_%-]+$") and r.source ~= r.map then return r end
+end
+
+local function clearTravelTicket()
+    if FS:fileExists(travelFile) then
+        local ok, result = pcall(FS.removeFile, FS, travelFile)
+        if not ok or FS:fileExists(travelFile) then
+            log("W", "CareerMP040", "Could not remove map travel ticket: " .. tostring(result))
+            return false
+        end
+    end
+    travelTicket = nil
+    return true
+end
+
+local function isTravelCheckpoint(r, slot)
+    if type(slot) ~= "string" or slot == "" then return false end
+    local info = jsonReadFile(slot .. "/info.json")
+    local general = jsonReadFile(slot .. "/career/general.json")
+    local inventory = jsonReadFile(slot .. "/career/inventory.json")
+    local manifest = type(inventory) == "table" and inventory.mapTravel
+    return type(info) == "table" and type(info.date) == "string" and not info.corrupted
+        and type(general) == "table" and general.level == r.map and general.justSwitched == true
+        and type(manifest) == "table" and manifest.source == r.source
+        and manifest.destination == r.map and type(manifest.groups) == "table"
+        and (manifest.version == 1 or manifest.version == 2)
+end
+
+-- The client starts before RLS server resources mount. Match RLS's
+-- sequence-first save selection without loading any career extensions.
+local function newestTravelSlot(profile)
+    local root = "/settings/cloud/overhaul/saves/" .. profile
+    if not FS:directoryExists(root) then return end
+    local newest, metadata
+    local function seq(info)
+        local n = info.saveSequence
+        if type(n) == "number" and n >= 0 and n < math.huge and n % 1 == 0 then return n end
+    end
+    local function older(a, b)
+        local left, right = seq(a), seq(b)
+        if (left ~= nil) ~= (right ~= nil) then return left == nil end
+        if left and right and left ~= right then return left < right end
+        return a.date < b.date
+    end
+    for _, slot in pairs(FS:directoryList(root, false, true) or {}) do
+        local info = jsonReadFile(slot .. "/info.json")
+        if type(info) == "table" and type(info.date) == "string" and not info.corrupted
+            and (not metadata or older(metadata, info)) then
+            newest, metadata = slot, info
+        end
+    end
+    return newest
+end
+
+function M.careerMP040PrepareTravel(map)
+    if travelExiting or travelTicket or careerRedirect or careerLeavePhase
+        or not isMpSession or isGoingMpSession or type(quit) ~= "function" then
+        return false, "Client is not ready for restart-based travel."
+    end
+    if FS:fileExists(travelFile) then
+        return false, "A previous travel ticket exists. Restart the game or cancel it before travelling again."
+    end
+    local directory = careerMPEnabler and careerMPEnabler.getMapServers and careerMPEnabler.getMapServers()
+    local target = directory and directory.maps and directory.maps[map]
+    local saves = overhaul_career_saveSystem
+    local profile = saves and saves.getCurrentProfile and saves.getCurrentProfile()
+    local r = type(target) == "table" and {map=map, address=target.address, port=target.port,
+        name=target.name, profile=profile, source=directory.currentMap, stage="arrival"} or nil
+    if not validCareerRedirect(r) or type(r.source) ~= "string" or r.source ~= getCurrentLevelIdentifier()
+        or r.source == r.map then return false, "Invalid server destination or career profile." end
+    if currentServer and tostring(currentServer.ip):lower() == r.address:lower()
+        and tonumber(currentServer.port) == r.port then return false, "Destination is this server." end
+    local ok, slot = pcall(newestTravelSlot, profile)
+    local general = ok and slot and jsonReadFile(slot .. "/career/general.json")
+    if type(general) ~= "table" or general.level ~= r.source then
+        return false, "Save your career on this map before travelling."
+    end
+    -- If a local operator directory exists, do not allow a server to
+    -- redirect this explicit travel to an endpoint inconsistent with it.
+    local localDir = jsonReadFile("/settings/rls_careermp_map_servers.json")
+    if type(localDir) == "table" and localDir.enabled == true then
+        local known = type(localDir.maps) == "table" and localDir.maps[map]
+        if type(known) ~= "table" or known.enabled == false or known.address ~= r.address
+            or known.port ~= r.port then return false, "Destination differs from local map directory." end
+    end
+    local written = pcall(jsonWriteFile, travelFile, r, true)
+    local persisted = readTravelTicket()
+    if not written or not persisted or persisted.map ~= r.map or persisted.source ~= r.source
+        or persisted.profile ~= r.profile or persisted.address ~= r.address or persisted.port ~= r.port then
+        clearTravelTicket()
+        return false, "Could not write the restart travel ticket."
+    end
+    travelTicket = r
+    travelStartupChecked = true
+    log("I", "CareerMP040", "Travel prepared: " .. r.source .. " -> " .. r.map .. "; profile=" .. r.profile)
+    return true
+end
+
+function M.careerMP040CancelTravel()
+    if travelExiting then return false end
+    if isMpSession and not travelTicket then return false end
+    return clearTravelTicket()
+end
+
+function M.careerMP040CommitTravel(map)
+    if not travelTicket or travelTicket.map ~= map then return false, "No matching travel ticket." end
+    local ok, slot = pcall(newestTravelSlot, travelTicket.profile)
+    local checked, valid = pcall(isTravelCheckpoint, travelTicket, ok and slot or nil)
+    if not checked or not valid then return false, "Destination checkpoint or staged vehicles not committed." end
+    travelExiting = true
+    log("I", "CareerMP040", "Travel checkpoint committed: " .. map .. "; slot=" .. tostring(slot))
+    return true
+end
+
+function M.careerMP040IsTravelExiting() return travelExiting end
+
+local function tryRestartTravel()
+    if travelStartupChecked or travelExiting or careerRedirect or careerLeavePhase
+        or not launcherConnected or not loggedIn or isMpSession or isGoingMpSession
+        or status ~= "" or getMissionFilename() ~= "" or missionGroupPresent() then return end
+    travelStartupChecked = true
+    local r = readTravelTicket()
+    if not r then return end
+    local ok, valid = pcall(function() return isTravelCheckpoint(r, newestTravelSlot(r.profile)) end)
+    if not ok or not valid then
+        log("W", "CareerMP040", "Restart travel ticket has no matching committed checkpoint; ignoring")
+        guihooks.trigger("toastrMsg", {type="warning", title="Map travel",
+            msg="No committed travel checkpoint found. Select your saved map manually."})
+        clearTravelTicket()
+        return
+    end
+    careerRedirect = r
+    careerRedirectConnecting = true
+    log("I", "CareerMP040", "Restart travel connecting to " .. r.map .. " at " .. r.address .. ":" .. tostring(r.port))
+    local connected, err = pcall(M.connectToServer, r.address, r.port, r.name, false)
+    careerRedirectConnecting = false
+    if not connected then
+        careerRedirect = nil
+        log("E", "CareerMP040", "Restart travel connection failed: " .. tostring(err))
+    end
+end
+
+local function readPrejoinMap(ip, port)""")
+    replace("local function connectToServer(ip, port, name, skipModWarning)\n", """local function connectToServer(ip, port, name, skipModWarning)
+    travelStartupChecked = true
+    if travelExiting then return end
+""")
+    # These helpers are declared after the original completion function.
+    # Wrap it at the declaration site where the file helpers are in scope.
+    replace("local function tryRestartTravel()", """local completeMapRedirect = M.careerMP040CompleteRedirect
+M.careerMP040CompleteRedirect = function()
+    local r = readTravelTicket()
+    if r and careerRedirect and careerRedirect.stage == "arrival"
+        and r.map == careerRedirect.map and r.profile == careerRedirect.profile then
+        local server = currentServer
+        local level = server and type(server.map) == "string" and server.map:match("^/?levels/([^/]+)/")
+        if level == r.map then
+            clearTravelTicket()
+            log("I", "CareerMP040", "Restart travel arrived on " .. r.map)
+        end
+    end
+    return completeMapRedirect()
+end
+
+local function tryRestartTravel()""")
+    # During process exit the launcher connection dies normally. Do not
+    # invoke BeamMP's destructive hot leave on the mission-end hook.
+    replace("local function onClientEndMission(mission)\n", """local function onClientEndMission(mission)
+    if travelExiting then return end
+""")
+    # Explicit leave requests while the checkpoint is committed also
+    # must not start the hot cleanup path.
+    matches = list(re.finditer(r"(?m)^([ \t]*)(?:local[ \t]+function[ \t]+leaveServer|leaveServer[ \t]*=[ \t]*function)[ \t]*\([ \t]*[A-Za-z_]\w*[ \t]*\)[ \t]*(?:--[^\n]*)?$", network))
+    if len(matches) != 1:
+        raise RuntimeError("Unexpected travel leave declaration")
+    m = matches[0]
+    network = network[:m.end()] + "\n    if travelExiting then return end" + network[m.end():]
+    replace("local function onDeserialized(data)\n", """local function onDeserialized(data)
+    -- A Lua reload is not a fresh process start.
+    travelStartupChecked = true
+""")
+    polls = list(re.finditer(r"(?m)^([ \t]*)pollProxyMap\([A-Za-z_]\w*\)[ \t]*$", network))
+    if len(polls) != 1:
+        raise RuntimeError("Missing travel startup polling anchor")
+    m = polls[0]
+    network = network[:m.end()] + "\n    tryRestartTravel()" + network[m.end():]
+    return network
+
 def with_resources_ready_hook(built: Path) -> Path:
     """Upgrade existing experimental builds without reapplying upstream PRs."""
     import os
@@ -656,13 +865,14 @@ def with_resources_ready_hook(built: Path) -> Path:
         network, source = patch_safe_leave(network, source)
         network = patch_map_redirect(network)
         network = patch_prejoin_map_redirect(network)
+        network = patch_intentional_map_travel(network)
         vehicle_path = "lua/ge/extensions/MPVehicleGE.lua"
         vehicle = patch_vehicle_paints(archive.read(vehicle_path).decode("utf-8"))
         changes = {manager_path: source.encode("utf-8"), network_path: network.encode("utf-8"),
                    vehicle_path: vehicle.encode("utf-8")}
         if all(archive.read(n) == data for n, data in changes.items()):
             return built
-        target = built.with_name(built.stem + "-map-ready-v10.zip")
+        target = built.with_name(built.stem + "-map-ready-v11.zip")
         # Reuse our previous derived archive only if it is exactly the expected
         # upgrade of this build. Never overwrite an unrelated existing file.
         if target.exists():
