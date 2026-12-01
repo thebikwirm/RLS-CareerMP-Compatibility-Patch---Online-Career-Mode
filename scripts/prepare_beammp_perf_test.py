@@ -326,8 +326,15 @@ local function connectToServer(ip, port, name, skipModWarning)
     network = network[:match.end()] + guard + network[match.end():]
     # Keep the standard disconnect and leave hooks, but postpone the destructive
     # mod cleanup to the engine's game-mode exit continuation.
-    callback = "callback = function() MPModManager.reloadLuaReloadWithDelay() end"
-    network = replace(network, callback, """callback = function()
+    # The upstream file also contains a commented-out assignment with the
+    # same text. Match only the executable assignment, not that comment.
+    callbacks = list(re.finditer(
+        r"(?m)^([ \t]*)callback = function\(\) MPModManager\.reloadLuaReloadWithDelay\(\) end[ \t]*(?:--[^\n]*)?$",
+        network))
+    if len(callbacks) != 1:
+        raise RuntimeError(f"Unexpected orderly leave callback assignment (matches={len(callbacks)})")
+    callback = callbacks[0].group(0)
+    network = replace(network, callback, callbacks[0].group(1) + """callback = function()
         if careerLeavePhase == "cleanup" then
             log("I", "CareerMP040", "Game mode ended; cleaning multiplayer resources")
             local ok, err = pcall(MPModManager.cleanUpSessionMods)
@@ -526,7 +533,7 @@ def with_resources_ready_hook(built: Path) -> Path:
                    vehicle_path: vehicle.encode("utf-8")}
         if all(archive.read(n) == data for n, data in changes.items()):
             return built
-        target = built.with_name(built.stem + "-map-ready-v8.zip")
+        target = built.with_name(built.stem + "-map-ready-v9.zip")
         # Reuse our previous derived archive only if it is exactly the expected
         # upgrade of this build. Never overwrite an unrelated existing file.
         if target.exists():
