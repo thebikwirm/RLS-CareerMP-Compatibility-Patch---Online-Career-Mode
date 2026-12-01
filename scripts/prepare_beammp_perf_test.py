@@ -888,6 +888,51 @@ local function tryRestartTravel()""")
     network = network[:m.end()] + "\n    tryRestartTravel()" + network[m.end():]
     return network
 
+def patch_final_mod_check(manager: str) -> str:
+    """Batch mod-manager state writes throughout the final join reconciliation."""
+    marker = "-- CareerMP040 final mod reconciliation"
+    if marker in manager:
+        return manager
+    def replace(old: str, new: str) -> None:
+        nonlocal manager
+        if manager.count(old) != 1:
+            raise RuntimeError("Unexpected final mod check anchor: " + old[:100])
+        manager = manager.replace(old, new, 1)
+
+    replace("local deferredUiUpdate = false", """local deferredUiUpdate = false
+-- CareerMP040 final mod reconciliation
+local deferredDbWrite""")
+    replace("deferredUiUpdate = false\n\toriginalJsonWriteFile = jsonWriteFile",
+            "deferredUiUpdate = false\n\tdeferredDbWrite = nil\n\toriginalJsonWriteFile = jsonWriteFile")
+    replace("if filename == 'mods/db.json' then return true end", """if filename == 'mods/db.json' or filename == '/mods/db.json' then
+            -- Remember the latest state, not every intermediate state.
+            deferredDbWrite = {n = select('#', ...) + 1, filename, ...}
+            return true
+        end""")
+    replace("guihooks.trigger = originalGuiTrigger\n\tif deferredUiUpdate then core_modmanager.requestState() end",
+            """guihooks.trigger = originalGuiTrigger
+    local pending = deferredDbWrite
+    deferredDbWrite = nil
+    if pending then
+        local ok, result = pcall(jsonWriteFile, unpack(pending, 1, pending.n))
+        if not ok or result == false then
+            log("E", "CareerMP040", "Final mod database write failed: " .. tostring(result))
+        end
+    end
+    if deferredUiUpdate then core_modmanager.requestState() end""")
+    # Preserve the original synchronous permission check; do not permit
+    # unapproved mods to remain active or change the allowed list.
+    replace("        stopDeferringModManagerState() -- before checkAllMods, so its state update writes db.json\n        checkAllMods()", """        log("I", "CareerMP040", "Final mod reconciliation started; deferring database and UI updates")
+        local checked, checkError = xpcall(checkAllMods, debug.traceback)
+        stopDeferringModManagerState()
+        if not checked then
+            log("E", "CareerMP040", "Final mod reconciliation failed: " .. tostring(checkError))
+            guihooks.trigger("toastrMsg", {type="error", title="Server mod check failed", msg="See beamng.log. Map loading cancelled."})
+            return
+        end
+        log("I", "CareerMP040", "Final mod reconciliation complete")""")
+    return manager
+
 def with_resources_ready_hook(built: Path) -> Path:
     """Upgrade existing experimental builds without reapplying upstream PRs."""
     import os
@@ -912,6 +957,7 @@ def with_resources_ready_hook(built: Path) -> Path:
         end)
         if not ok then log('E', 'CareerMP040', 'Resources-ready hook failed: '..tostring(err)) end
 ''' + anchor, 1)
+        source = patch_final_mod_check(source)
         network, source = patch_safe_leave(network, source)
         network = patch_map_redirect(network)
         network = patch_prejoin_map_redirect(network)
@@ -922,7 +968,7 @@ def with_resources_ready_hook(built: Path) -> Path:
                    vehicle_path: vehicle.encode("utf-8")}
         if all(archive.read(n) == data for n, data in changes.items()):
             return built
-        target = built.with_name(built.stem + "-map-ready-v12.zip")
+        target = built.with_name(built.stem + "-map-ready-v13.zip")
         # Reuse our previous derived archive only if it is exactly the expected
         # upgrade of this build. Never overwrite an unrelated existing file.
         if target.exists():
