@@ -29,6 +29,48 @@ end'''
 -- actual in-game activation. Legacy clients are not supported.
 local supportedCareerModes = { overhaul = true }
 
+-- CareerMP040 map server directory; configuration is owned by this server.
+-- Read it afresh during negotiation. Invalid config never enables travel.
+local function readMapServers()
+  local ok, config = pcall(ReadJson, configPath .. "mapServers.json")
+  if not ok or type(config) ~= "table" then return false end
+  if config.enabled ~= true then return false end
+  local function reject(reason)
+    print("[CareerMP040] Map directory disabled: " .. reason)
+    return false
+  end
+  if config.version ~= 1 or type(config.currentMap) ~= "string" or type(config.maps) ~= "table" then
+    return reject("invalid version, currentMap or maps")
+  end
+  local maps, endpoints, count = {}, {}, 0
+  for id, entry in pairs(config.maps) do
+    if type(id) ~= "string" or #id > 100 or not id:match("^[%w_%-]+$") or type(entry) ~= "table" then
+      return reject("invalid map entry")
+    end
+    if entry.enabled ~= nil and type(entry.enabled) ~= "boolean" then
+      return reject("invalid enabled flag for " .. id)
+    end
+    if entry.enabled ~= false then
+      if type(entry.name) ~= "string" or #entry.name == 0 or #entry.name > 100
+        or type(entry.address) ~= "string" or #entry.address > 253
+        or not entry.address:match("^[%w%.%-]+$")
+        or type(entry.port) ~= "number" or entry.port % 1 ~= 0
+        or entry.port < 1 or entry.port > 65535 then
+        return reject("invalid name, address or port for " .. id)
+      end
+      local endpoint = string.lower(entry.address) .. ":" .. tostring(entry.port)
+      if endpoints[endpoint] then return reject("duplicate endpoint: " .. endpoint) end
+      endpoints[endpoint] = true
+      maps[id] = {name = entry.name, address = entry.address, port = entry.port}
+      count = count + 1
+      if count > 128 then return reject("too many map entries") end
+    end
+  end
+  if not maps[config.currentMap] then return reject("currentMap is missing or disabled") end
+  return {version = 1, currentMap = config.currentMap, maps = maps}
+end
+
+
 function careerModeHello(player_id, data)
   print("[CareerMP040-DIAG] raw hello event received player=" .. tostring(player_id) .. " dataType=" .. type(data))
   local entry = pendingActivation[player_id]
@@ -45,7 +87,7 @@ function careerModeHello(player_id, data)
   entry.modeProtocol = 1
   print("[CareerMP040-DIAG] negotiated player=" .. tostring(player_id) .. " mode=" .. tostring(entry.mode) .. " careerActive=" .. tostring(entry.careerActive))
   MP.TriggerClientEventJson(player_id, "rxCareerModeConfig", {
-    protocol = 1, mode = entry.mode, config = Config.client
+    protocol = 1, mode = entry.mode, config = Config.client, mapServers = readMapServers()
   })
 end
 
