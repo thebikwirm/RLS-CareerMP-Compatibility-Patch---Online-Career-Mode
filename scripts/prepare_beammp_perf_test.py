@@ -779,6 +779,18 @@ end
 
 function M.careerMP040IsTravelExiting() return travelExiting end
 
+function M.careerMP040RetryTravel(r)
+    if not validCareerRedirect(r) or isMpSession or isGoingMpSession or travelExiting then return end
+    careerRedirect = r
+    careerRedirectConnecting = true
+    local ok, err = pcall(M.connectToServer, r.address, r.port, r.name, false)
+    careerRedirectConnecting = false
+    if not ok then
+        careerRedirect = nil
+        log("E", "CareerMP040", "Manual travel retry failed: " .. tostring(err))
+    end
+end
+
 local function tryRestartTravel()
     if travelStartupChecked or travelExiting or careerRedirect or careerLeavePhase
         or not launcherConnected or not loggedIn or isMpSession or isGoingMpSession
@@ -810,7 +822,21 @@ end
 local function readPrejoinMap(ip, port)""")
     replace("local function connectToServer(ip, port, name, skipModWarning)\n", """local function connectToServer(ip, port, name, skipModWarning)
     travelStartupChecked = true
-    if travelExiting then return end
+    if travelExiting or travelTicket then return end
+    -- A manual retry of the intended destination must enforce the same
+    -- profile and map as the automatic connection.
+    if not careerRedirectConnecting and not isMpSession and not isGoingMpSession then
+        local r = readTravelTicket()
+        if r and tostring(ip):lower() == r.address:lower() and tonumber(port) == r.port then
+            local ok, valid = pcall(function() return isTravelCheckpoint(r, newestTravelSlot(r.profile)) end)
+            if ok and valid then
+                careerRedirect = r
+                -- The existing redirect guard treats an unmarked join as
+                -- a new manual attempt. Preserve the expected profile here.
+                return M.careerMP040RetryTravel(r)
+            end
+        end
+    end
 """)
     # These helpers are declared after the original completion function.
     # Wrap it at the declaration site where the file helpers are in scope.
@@ -822,8 +848,7 @@ M.careerMP040CompleteRedirect = function()
     if r and profile == r.profile then
         local server = currentServer
         local level = server and type(server.map) == "string" and server.map:match("^/?levels/([^/]+)/")
-        if level == r.map then
-            clearTravelTicket()
+        if level == r.map and clearTravelTicket() then
             log("I", "CareerMP040", "Restart travel arrived on " .. r.map)
         end
     end
@@ -897,7 +922,7 @@ def with_resources_ready_hook(built: Path) -> Path:
                    vehicle_path: vehicle.encode("utf-8")}
         if all(archive.read(n) == data for n, data in changes.items()):
             return built
-        target = built.with_name(built.stem + "-map-ready-v11.zip")
+        target = built.with_name(built.stem + "-map-ready-v12.zip")
         # Reuse our previous derived archive only if it is exactly the expected
         # upgrade of this build. Never overwrite an unrelated existing file.
         if target.exists():
