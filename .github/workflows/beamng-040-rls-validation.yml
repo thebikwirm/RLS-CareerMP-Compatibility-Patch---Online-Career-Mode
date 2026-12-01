@@ -12,6 +12,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - name: Test restart-based multi-server travel source contracts
+        run: python -m unittest discover -s tests -p 'test_multiserver_travel.py' -v
       - name: Check RLS 2.8 source contracts
         run: |
           python scripts/verify_rls_280_source.py
