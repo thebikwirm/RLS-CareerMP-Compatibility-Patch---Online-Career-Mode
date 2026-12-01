@@ -270,6 +270,106 @@ end
         raise RuntimeError("Unexpected MPVehicleGE paint update encoding")
     return source.replace(old, "jsonEncode(careerMP040FinitePaints(paintData))", 1)
 
+def patch_safe_leave(network: str, manager: str) -> tuple[str, str]:
+    """Keep the career and its resources alive until the native stop completes."""
+    network = network.replace("\r\n", "\n")
+    manager = manager.replace("\r\n", "\n")
+    marker = "-- CareerMP040 orderly career leave"
+    if marker in network and marker in manager:
+        return network, manager
+    if marker in network or marker in manager:
+        raise RuntimeError("Partially applied orderly leave patch")
+    def replace(text, old, new):
+        if text.count(old) != 1:
+            raise RuntimeError("Unexpected orderly leave anchor: " + old[:100])
+        return text.replace(old, new, 1)
+
+    # Declare state before connectToServer so both entry points share it.
+    network = replace(network, "local function connectToServer(ip, port, name, skipModWarning)",
+        """-- CareerMP040 orderly career leave
+local careerLeavePhase
+local careerLeaveStarted
+local careerLeaveWarned
+M.careerMP040IsLeaving = function() return careerLeavePhase ~= nil end
+M.careerMP040DefersCleanup = function() return careerLeavePhase == "cleanup" end
+
+local function connectToServer(ip, port, name, skipModWarning)
+    if careerLeavePhase then
+        log("W", "CareerMP040", "Connect refused while career leave is in progress")
+        return
+    end""")
+    declaration = list(re.finditer(r"(?m)^([ \t]*)(?:local[ \t]+function[ \t]+leaveServer|leaveServer[ \t]*=[ \t]*function)[ \t]*\([ \t]*([A-Za-z_]\w*)[ \t]*\)[ \t]*(?:--[^\n]*)?$", network))
+    if len(declaration) != 1:
+        raise RuntimeError("Unexpected BeamMP leaveServer declaration")
+    match = declaration[0]
+    arg = match.group(2)
+    guard = """
+    if careerLeavePhase and careerLeavePhase ~= "ready" then return end
+    if careerLeavePhase == "ready" then
+        careerLeavePhase = "cleanup"
+    elseif ARG == true and isMpSession then
+        local mode = overhaul_shell_gameMode
+        if mode and type(mode.isActive) == "function" and mode.isActive() then
+            careerLeavePhase = "saving"
+            careerLeaveStarted = os.time()
+            careerLeaveWarned = false
+            log("I", "CareerMP040", "Leave requested; finishing RLS career before disconnect")
+            local ok, result, reason = pcall(mode.stop)
+            if not ok or (result == false and reason ~= "save_pending") then
+                careerLeavePhase = nil
+                log("E", "CareerMP040", "Career stop refused: " .. tostring(ok and reason or result))
+                guihooks.trigger("toastrMsg", {type="error", title="Leave cancelled", msg="Career could not stop safely. Check the log."})
+            end
+            return
+        end
+    end""".replace("ARG", arg)
+    network = network[:match.end()] + guard + network[match.end():]
+    # Keep the standard disconnect and leave hooks, but postpone the destructive
+    # mod cleanup to the engine's game-mode exit continuation.
+    callback = "callback = function() MPModManager.reloadLuaReloadWithDelay() end"
+    network = replace(network, callback, """callback = function()
+        if careerLeavePhase == "cleanup" then
+            log("I", "CareerMP040", "Game mode ended; cleaning multiplayer resources")
+            local ok, err = pcall(MPModManager.cleanUpSessionMods)
+            if not ok then
+                log("E", "CareerMP040", "Resource cleanup failed: " .. tostring(err))
+                guihooks.trigger("toastrMsg", {type="error", title="Restart required", msg="Close BeamNG before reconnecting."})
+                return
+            end
+            careerLeavePhase = nil
+        end
+        MPModManager.reloadLuaReloadWithDelay()
+    end""")
+    anchor = "pollProxyMap("
+    # patch_map_readiness already installed this poll in onUpdate.
+    updates = list(re.finditer(r"(?m)^([ \t]*)pollProxyMap\([A-Za-z_]\w*\)[ \t]*$", network))
+    if len(updates) != 1:
+        raise RuntimeError("Missing BeamMP map polling anchor for orderly leave")
+    m = updates[0]
+    code = """
+    if careerLeavePhase == "saving" then
+        local mode = overhaul_shell_gameMode
+        local career = overhaul_career_career
+        if mode and type(mode.isActive) == "function" and not mode.isActive()
+            and (not career or not career.isActive or not career.isActive()) then
+            careerLeavePhase = "ready"
+            M.leaveServer(true)
+        elseif not careerLeaveWarned and os.time() - careerLeaveStarted >= 60 then
+            careerLeaveWarned = true
+            log("W", "CareerMP040", "Still waiting for career stop; refusing to unload active career")
+            guihooks.trigger("toastrMsg", {type="warning", title="Waiting for career save", msg="Career has not stopped. Check save errors before closing the game."})
+        end
+    end"""
+    network = network[:m.end()] + code + network[m.end():]
+    manager = replace(manager, "cleanUpSessionMods() -- removes any leftover session mods",
+        """-- CareerMP040 orderly career leave
+        if not (MPCoreNetwork.careerMP040DefersCleanup and MPCoreNetwork.careerMP040DefersCleanup()) then
+            cleanUpSessionMods() -- removes any leftover session mods
+        else
+            log("I", "CareerMP040", "Deferring resource cleanup until game mode ends")
+        end""")
+    return network, manager
+
 def with_resources_ready_hook(built: Path) -> Path:
     """Upgrade existing experimental builds without reapplying upstream PRs."""
     import os
@@ -294,13 +394,14 @@ def with_resources_ready_hook(built: Path) -> Path:
         end)
         if not ok then log('E', 'CareerMP040', 'Resources-ready hook failed: '..tostring(err)) end
 ''' + anchor, 1)
+        network, source = patch_safe_leave(network, source)
         vehicle_path = "lua/ge/extensions/MPVehicleGE.lua"
         vehicle = patch_vehicle_paints(archive.read(vehicle_path).decode("utf-8"))
         changes = {manager_path: source.encode("utf-8"), network_path: network.encode("utf-8"),
                    vehicle_path: vehicle.encode("utf-8")}
         if all(archive.read(n) == data for n, data in changes.items()):
             return built
-        target = built.with_name(built.stem + "-map-ready-v5.zip")
+        target = built.with_name(built.stem + "-map-ready-v6.zip")
         # Reuse our previous derived archive only if it is exactly the expected
         # upgrade of this build. Never overwrite an unrelated existing file.
         if target.exists():
