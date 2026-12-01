@@ -20,6 +20,68 @@ def patch_client_handshake(entries: dict[str, bytes]) -> None:
 local modeConfirmed = false
 local modeReadySent = false
 local mapServers
+local mapAdmissionBlocked = false
+local function blockMapAdmission(reason)
+  if not mapAdmissionBlocked then
+    log("E", logTag, "CareerMP040 career map admission blocked: " .. tostring(reason))
+    guihooks.trigger("toastrMsg", {type="error", title="Career map unavailable", msg=tostring(reason)})
+  end
+  mapAdmissionBlocked = true
+  return false
+end
+
+-- Called at the final profile-selection boundary, before RLS can mutate a save.
+function M.checkSavedCareerMap(profile)
+  if mapAdmissionBlocked then return false end
+  local net = MPCoreNetwork
+  local expected = net and net.careerMP040RedirectExpected and net.careerMP040RedirectExpected()
+  if not mapServers and not expected then return true end
+  if not mapServers then return blockMapAdmission("Destination has no valid map directory.") end
+  if type(profile) ~= "string" or not profile:match("^[A-Za-z0-9][A-Za-z0-9_-]*$") then
+    return blockMapAdmission("Invalid career profile name.")
+  end
+  if expected and (expected.profile ~= profile or expected.map ~= mapServers.currentMap) then
+    return blockMapAdmission("Destination map or selected career profile differs from redirect. Check serverSaveName and profile settings.")
+  end
+  local saves = overhaul_career_saveSystem
+  if not saves or type(saves.getSaveRootDirectory) ~= "function" or type(saves.getNewestSave) ~= "function" then
+    return blockMapAdmission("RLS save lookup is unavailable.")
+  end
+  local root = saves.getSaveRootDirectory()
+  if type(root) ~= "string" or root == "" then
+    return blockMapAdmission("RLS save root is unavailable.")
+  end
+  local profilePath = root:gsub("/+$", "") .. "/" .. profile
+  if not FS:directoryExists(profilePath) then
+    if expected then return blockMapAdmission("Redirected career profile is missing; will not create a new save.") end
+    return true -- genuine new career
+  end
+  local ok, slot = pcall(saves.getNewestSave, profilePath)
+  if not ok or type(slot) ~= "string" or slot == "" then
+    return blockMapAdmission("Existing profile has no valid committed save; will not overwrite it.")
+  end
+  local readOk, general = pcall(jsonReadFile, slot .. "/career/general.json")
+  local level = readOk and type(general) == "table" and general.level
+  if type(level) ~= "string" or not level:match("^[%w_%-]+$") then
+    return blockMapAdmission("Cannot identify the saved career map.")
+  end
+  if level == mapServers.currentMap then return true end
+  if expected then return blockMapAdmission("Saved map still differs after redirect; automatic retry stopped.") end
+  local target = mapServers.maps[level]
+  if type(target) ~= "table" then
+    return blockMapAdmission("Career is saved on " .. level .. ", which is not enabled in this server's map directory.")
+  end
+  if not net or type(net.careerMP040QueueRedirect) ~= "function" then
+    return blockMapAdmission("Career is saved on " .. level .. ". Update the patched BeamMP client or connect there manually.")
+  end
+  local accepted = net.careerMP040QueueRedirect(level, target.address, target.port, target.name, profile)
+  if not accepted then
+    return blockMapAdmission("Could not safely redirect to " .. level .. ". Connect there manually.")
+  end
+  mapAdmissionBlocked = true
+  log("I", logTag, "CareerMP040 saved career map redirect: " .. mapServers.currentMap .. " -> " .. level)
+  return false
+end
 -- Read-only snapshot of the directory advertised by the connected server.
 function M.getMapServers()
   if modeConfirmed and mapServers and MPCoreNetwork and MPCoreNetwork.isMPSession
@@ -165,6 +227,7 @@ local function sendOverhaulReady()
       and career and type(career.isActive) == "function" and career.isActive()) then return end
   TriggerServerEvent("careerModeReady", jsonEncode({ protocol = 1, mode = "overhaul", active = true }))
   modeReadySent = true
+  if MPCoreNetwork and MPCoreNetwork.careerMP040CompleteRedirect then MPCoreNetwork.careerMP040CompleteRedirect() end
   log("I", logTag, "RLS Overhaul mode confirmed active to CareerMP server")
 end
 
@@ -197,7 +260,7 @@ end
         source = source.replace(tick, '''local function onUpdate(dtReal, dtSim, dtRaw)
   careerMP040ReconnectHello(dtReal)
   sendOverhaulReady()
-  if not careerMP040MissionLoaded() or not careerMP040RlsReady() then return end
+  if mapAdmissionBlocked or not careerMP040MissionLoaded() or not careerMP040RlsReady() then return end
   -- RLS accepts the start request before its job-based profile activation
   -- completes. Do not invoke CareerMP's retry worker during that interval.
   local rlsMode = type(extensions) == "table" and rawget(extensions, "overhaul_shell_gameMode")
@@ -216,6 +279,7 @@ end
   modeConfirmed = false
   modeReadySent = false
   mapServers = nil
+  mapAdmissionBlocked = false
   reconnectHelloElapsed = 0
   helloCooldown = 0''', 1)
         sync = '''local function rxCareerSync(data)
@@ -248,7 +312,7 @@ end
     source = source.replace(tick, '''local function onUpdate(dtReal, dtSim, dtRaw)
   careerMP040ReconnectHello(dtReal)
   sendOverhaulReady()
-  if not careerMP040MissionLoaded() or not careerMP040RlsReady() then return end
+  if mapAdmissionBlocked or not careerMP040MissionLoaded() or not careerMP040RlsReady() then return end
   -- RLS accepts the start request before its job-based profile activation
   -- completes. Do not invoke CareerMP's retry worker during that interval.
   local rlsMode = type(extensions) == "table" and rawget(extensions, "overhaul_shell_gameMode")
@@ -267,6 +331,7 @@ end
   modeConfirmed = false
   modeReadySent = false
   mapServers = nil
+  mapAdmissionBlocked = false
   reconnectHelloElapsed = 0
   helloCooldown = 0''', 1)
     sync = '''local function rxCareerSync(data)
