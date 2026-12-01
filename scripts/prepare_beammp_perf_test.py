@@ -893,11 +893,26 @@ def patch_final_mod_check(manager: str) -> str:
     marker = "-- CareerMP040 final mod reconciliation"
     if marker in manager:
         return manager
+    manager = manager.replace("\r\n", "\n").replace("\r", "\n")
+
     def replace(old: str, new: str) -> None:
         nonlocal manager
-        if manager.count(old) != 1:
-            raise RuntimeError("Unexpected final mod check anchor: " + old[:100])
-        manager = manager.replace(old, new, 1)
+        # Match complete executable lines, ignoring indentation and trailing
+        # whitespace. The reviewed upstream PR and the combined PR archive
+        # can use different indentation. Never match a commented-out line.
+        lines = old.splitlines()
+        pattern = r"(?m)^([ \t]*)" + re.escape(lines[0].strip()) + r"[ \t]*"
+        for line in lines[1:]:
+            pattern += r"\n[ \t]*" + re.escape(line.strip()) + r"[ \t]*"
+        pattern += r"$"
+        matches = list(re.finditer(pattern, manager))
+        if len(matches) != 1:
+            raise RuntimeError(f"Unexpected final mod check anchor (matches={len(matches)}): " + old[:100])
+        match = matches[0]
+        # Lua is indentation-insensitive. Keep the matched first-line
+        # indentation; subsequent inserted lines retain their relative layout.
+        replacement = match.group(1) + new.lstrip(" \t")
+        manager = manager[:match.start()] + replacement + manager[match.end():]
 
     replace("local deferredUiUpdate = false", """local deferredUiUpdate = false
 -- CareerMP040 final mod reconciliation
@@ -968,7 +983,7 @@ def with_resources_ready_hook(built: Path) -> Path:
                    vehicle_path: vehicle.encode("utf-8")}
         if all(archive.read(n) == data for n, data in changes.items()):
             return built
-        target = built.with_name(built.stem + "-map-ready-v13.zip")
+        target = built.with_name(built.stem + "-map-ready-v14.zip")
         # Reuse our previous derived archive only if it is exactly the expected
         # upgrade of this build. Never overwrite an unrelated existing file.
         if target.exists():
