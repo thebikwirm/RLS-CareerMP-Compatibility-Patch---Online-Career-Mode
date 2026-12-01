@@ -59,29 +59,60 @@ newest valid save's career/general.json level before attempting activation.
 A new profile without a folder may start on the connected map. An existing
 profile with no valid save or no known map is refused rather than recreated.
 
-If the saved map differs, the patched BeamMP client leaves the wrong server
-without starting the career, ends the game mode, cleans resources and reloads
-Lua. It then connects once to the configured destination with the ordinary
-mod security prompt still enabled. On arrival the same selected profile and
-saved map must match; automatic redirect loops are refused.
+The v12 patched BeamMP client can redirect an explicitly selected existing
+local profile before mounting the wrong server's resources, when the client
+has the matching `settings/rls_careermp_map_servers.json` directory. The
+installer can provision this directory from the two local server configs.
+Late mismatches block career activation and tell the player where to connect;
+hot teardown remains disabled because it has caused native engine crashes.
 
 Use the same serverSaveName (if using server-selected profiles) on every
 participating server, or select the same existing local profile on the client.
 Do not create separate East and West career profiles for the same character.
-Keep the map directory consistent across servers and use reachable endpoints.
-If the saved map is missing/disabled, the patched client is absent, or the
-destination disagrees, career activation is blocked rather than writing a
-new save. Manual connection remains possible.
 
-After git pull, build.bat updates both servers, and
-prepare_beammp_perf_test.bat option 3 installs the required v7 client.
-Test first with a disposable profile: save on West, leave safely, join East,
-check it redirects to West and loads the exact same profile; then test in
-the other direction once a valid East save exists. A clean Lua reload and
-successful destination handshake are required. In-game testing is pending.
+## Intentional map travel (experimental, restart-based)
 
-This does not yet implement intentional RLS map travel, destination
-availability checks, vehicle transfer, a server-authoritative location
-database, or shared economy synchronization. Saved-map admission is
-client-side and intended for ordinary players on trusted servers, not an
-anti-cheat or account-wide authority.
+1. Back up your entire profile. Use a disposable profile for initial tests.
+2. Stop both servers and close BeamNG/BeamMP. Pull, run build.bat, then run
+   prepare_beammp_perf_test.bat option 3 to install v12. Start both servers.
+3. Finish jobs and return rentals. Save on the current map and wait until the
+   save finishes. Stage your vehicle(s) in the RLS travel area, select the
+   configured destination, and press Travel.
+4. Remain stopped while the native RLS checkpoint is written. The game should
+   close only after its destination and staged-vehicle manifest are committed.
+5. Relaunch BeamMP with the patched client. Once authenticated, it attempts
+   the destination connection once, with normal mod approval intact.
+6. Verify the same profile, balance, vehicles, garage/location records and
+   arrival placement. Save again and test the return trip.
+
+The player sees a notice that this operation closes BeamNG. This does not
+automatically relaunch the executable. Neither the native local map switch
+nor the BeamMP hot resource-removal path is used for intentional travel.
+The source profile's last good save is retained through RLS's normal save
+rotation; a travel checkpoint is a native save, not an edited general.json.
+
+A restart ticket lives at `settings/rls_careermp_pending_travel.json`.
+Its source/destination, profile, endpoint and manifest must agree with the
+latest committed save. The ticket is retired after destination activation
+is acknowledged. If the destination is offline or the connection fails,
+launch again or manually connect to that destination with the same profile.
+If travel cannot commit, inspect the save error before attempting another
+travel. Do not delete a ticket or edit a career save merely to force a
+different map. For recovery, back up the profile and ticket, inspect the
+latest valid save's general.json and inventory.json, and join the map that
+the committed save actually specifies. A missing or corrupt ticket may
+require manual recovery; it never changes the career save itself.
+
+Expected log messages:
+- Travel prepared: source -> destination
+- Travel checkpoint committed: destination
+- Travel checkpoint verified; exiting without hot mod cleanup
+- Restart travel connecting to destination
+- Restart travel arrived on destination
+
+Not yet verified in game. This is a local-profile handoff, not a
+server-authoritative location database, shared economy or distributed
+transaction. Destination availability is not checked before committing;
+seamless reconnect, exact arrival placement, all vehicle relationship cases,
+multiplayer ledger consistency and simultaneous login protection remain
+to be tested or implemented.
