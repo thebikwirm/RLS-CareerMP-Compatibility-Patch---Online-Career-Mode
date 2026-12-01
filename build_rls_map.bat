@@ -3,7 +3,7 @@ setlocal
 cd /d "%~dp0"
 
 rem Creates metadata-only RLS West Coast ZIP. Does not alter full RLS.
-set "SERVER=D:\beamng_server"
+set "SERVER=D:\beamng_server_west"
 set "INFO=%~dp0rls-map-info.json"
 
 echo ==========================================
