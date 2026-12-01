@@ -95,6 +95,10 @@ local function rxCareerModeReadyAck(data)
     log("E", logTag, "CareerMP040 received invalid ready acknowledgement")
     return
   end
+  -- Keep restart travel recovery until the destination acknowledges activation.
+  if modeReadySent and MPCoreNetwork and MPCoreNetwork.careerMP040CompleteRedirect then
+    MPCoreNetwork.careerMP040CompleteRedirect()
+  end
   log("I", logTag, "CareerMP040 server acknowledged RLS career activation")
 end
 
@@ -227,7 +231,6 @@ local function sendOverhaulReady()
       and career and type(career.isActive) == "function" and career.isActive()) then return end
   TriggerServerEvent("careerModeReady", jsonEncode({ protocol = 1, mode = "overhaul", active = true }))
   modeReadySent = true
-  if MPCoreNetwork and MPCoreNetwork.careerMP040CompleteRedirect then MPCoreNetwork.careerMP040CompleteRedirect() end
   log("I", logTag, "RLS Overhaul mode confirmed active to CareerMP server")
 end
 
