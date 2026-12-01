@@ -1,0 +1,13 @@
+{
+    "version": 1,
+    "enabled": false,
+    "currentMap": "rls_west_coast",
+    "maps": {
+        "rls_west_coast": {
+            "name": "West Coast",
+            "address": "127.0.0.1",
+            "port": 30814,
+            "enabled": true
+        }
+    }
+}
