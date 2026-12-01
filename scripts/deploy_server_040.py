@@ -147,6 +147,24 @@ def main() -> None:
     if not any(dst == server / "Resources" / "Server" / "CareerMP" / "careerMP.lua" for _, dst in files):
         parser.error("Patched server Lua missing")
 
+    # Install the map directory template only on first deployment. Each
+    # server has its own currentMap and operator-specified endpoints.
+    directory_relative = Path("Resources/Server/CareerMP/config/mapServers.json")
+    directory_source = build / directory_relative
+    directory_target = server / directory_relative
+    if directory_target.is_symlink() or any(p.is_symlink() for p in directory_target.parents):
+        parser.error(f"Symlink map directory refused: {directory_target}")
+    if directory_target.exists():
+        if not directory_target.is_file():
+            parser.error(f"Map directory must be a file: {directory_target}")
+        print(f"Preserving existing map directory: {directory_target}")
+    else:
+        if not directory_source.is_file() or directory_source.is_symlink():
+            parser.error("Staged mapServers.json template missing or invalid")
+        template = json.loads(directory_source.read_text(encoding="utf-8"))
+        if not isinstance(template, dict) or template.get("version") != 1:
+            parser.error("Invalid map directory template")
+        files.append((directory_source, directory_target))
     # All validations and ZIP assembly happen before the first destination write.
     with tempfile.TemporaryDirectory(prefix="beamng-040-preflight-") as temp:
         scratch = Path(temp)
@@ -230,7 +248,12 @@ def main() -> None:
                     shutil.copy2(src, tmpname)
                     if digest(Path(tmpname)) != digest(src):
                         raise RuntimeError(f"Staged copy failed verification: {dst}")
-                    os.replace(tmpname, dst)
+                    if dst == directory_target:
+                        # Exclusive creation: never replace operator configuration
+                        # even if it appeared since preflight.
+                        os.link(tmpname, dst)
+                    else:
+                        os.replace(tmpname, dst)
                     touched.append(dst)
                 finally:
                     if os.path.exists(tmpname):
@@ -251,7 +274,7 @@ def main() -> None:
                    f"{exc}; rollback errors: {rollback_errors}")
             raise RuntimeError(f"Deployment failed: {exc}; rollback errors: {rollback_errors}") from exc
         print(f"Installed {len(files)} files. Backup and manifest: {backup}")
-        print("BeamMP installation, configs and saves were not copied. Restart server before testing.")
+        print("BeamMP installation, existing configs and saves were not replaced. Restart server before testing.")
 
 
 if __name__ == "__main__":
