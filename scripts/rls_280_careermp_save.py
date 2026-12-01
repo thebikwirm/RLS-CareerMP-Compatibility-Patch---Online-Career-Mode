@@ -187,9 +187,39 @@ end
             else:
                 print("NOTE: purchase settlement diagnostics skipped; spawn layout differs")
 
+def patch_committed_travel_save_guard(entries: dict[str, bytes]) -> None:
+    """A committed departure must not start another capture on the source."""
+    source = entries[SAVE].decode("utf-8-sig").replace("\r\n", "\n")
+    if "-- CareerMP040 committed travel save guard" in source:
+        return
+    anchor = "local function tryStartPendingSave()\n"
+    request = "local function queueSaveRequest(vehiclesThumbnailUpdate, arg2, arg3)\n"
+    if source.count(anchor) != 1 or source.count(request) != 1:
+        raise RuntimeError("RLS travel save guard anchors changed")
+    source = source.replace(anchor, """-- CareerMP040 committed travel save guard
+local function careerMP040DepartureCommitted()
+  local net = MPCoreNetwork
+  return net and net.careerMP040IsTravelExiting and net.careerMP040IsTravelExiting()
+end
+
+local function tryStartPendingSave()
+  if careerMP040DepartureCommitted() then return end
+""", 1)
+    source = source.replace(request, request + """  if careerMP040DepartureCommitted() then return false end
+""", 1)
+    # Automatic save scheduling must not queue new work between successful
+    # travel capture and the deferred shutdown job.
+    anchor = "  if not queueSave and not saveInProgress and currentProfile and isCareerActive() and autosaveEnabled() and autosaveIntervalReady() and not exitFlush then queueSave = true end"
+    if source.count(anchor) != 1:
+        raise RuntimeError("RLS travel autosave guard anchor changed")
+    source = source.replace(anchor, "  if not careerMP040DepartureCommitted() and not queueSave and not saveInProgress and currentProfile and isCareerActive() and autosaveEnabled() and autosaveIntervalReady() and not exitFlush then queueSave = true end", 1)
+    entries[SAVE] = source.encode("utf-8")
+
+
 def patch_pause_save(entries: dict[str, bytes]) -> None:
     patch_save_api(entries)
     patch_purchase_save_diagnostics(entries)
+    patch_committed_travel_save_guard(entries)
     if PAUSE not in entries:
         raise RuntimeError("RLS pause menu extension missing")
     s = entries[PAUSE].decode("utf-8")
