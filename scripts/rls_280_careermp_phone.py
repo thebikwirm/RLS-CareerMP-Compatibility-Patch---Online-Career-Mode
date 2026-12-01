@@ -42,6 +42,7 @@ VUE = r"""<template>
       <button v-for="tab in tabs" :key="tab.id" :class="{ selected: view === tab.id }"
         @click="switchView(tab.id)">{{ tab.label }}</button>
     </nav>
+    <button v-if="rootPage === 'players' && view === 'bank'" class="cmp-back" @click="switchView('players')">Back to online players</button>
     <p v-if="notice" class="cmp-note" role="status">{{ notice }}</p>
     <p v-if="!online" class="cmp-note">Connect to a CareerMP server and activate your career to use these tools.</p>
     <template v-else>
@@ -50,9 +51,9 @@ VUE = r"""<template>
         <BngButton :disabled="busy" @click="saveCareer">Save career</BngButton>
       </div>
       <template v-if="view === 'players' || view === 'bank'">
-        <div v-if="!bank" class="cmp-panel">Waiting for CareerMP banking/player data.</div>
+        <div v-if="view === 'bank' && !bank" class="cmp-panel">Banking data unavailable. Check that the CareerMP Banking addon is loaded.</div>
         <template v-else>
-          <div v-if="view === 'bank'" class="cmp-panel">
+          <div v-if="view === 'bank' && bank" class="cmp-panel">
             <h3>Available balance</h3><strong class="cmp-balance">{{ money(bank.balance) }}</strong>
             <BngButton :disabled="busy" @click="toggleReceiving">
               Incoming payments: {{ bank.receiveEnabled ? 'On' : 'Off' }}
@@ -64,7 +65,7 @@ VUE = r"""<template>
           <p v-if="!players.length">No players reported yet.</p>
           <div v-for="player in players" :key="player.id" class="cmp-panel cmp-row">
             <div><strong>{{ nameOf(player) }}</strong><small>ID {{ player.id }}{{ player.isSelf ? ' · You' : '' }}</small></div>
-            <BngButton v-if="!player.isSelf" :disabled="view === 'bank' && !canPay(player)"
+            <BngButton v-if="!player.isSelf" :disabled="!bank || busy || (view === 'bank' && !canPay(player))"
               @click="selectPayment(player)">{{ view === 'bank' ? 'Send' : 'Pay' }}</BngButton>
           </div>
           <div v-if="confirmation && view === 'bank'" class="cmp-panel">
@@ -140,13 +141,13 @@ const tabs = [
 const { api } = useBridge()
 const view = ref(rootPage)
 const heading = computed(() => view.value === 'home' ? 'CareerMP' : tabs.find(t => t.id === view.value)?.label || 'CareerMP')
-const online = ref(false), bank = ref(null), partyState = ref(null)
+const online = ref(false), bank = ref(null), partyState = ref(null), roster = ref([])
 const amount = ref(100), busy = ref(false), notice = ref('')
 const confirmation = ref(null), confirmLeave = ref(false)
 let alive = false, timer = null, refreshing = false, refreshAgain = false, epoch = 0
 let cooldown = null
 const list = value => Array.isArray(value) ? value : value && typeof value === 'object' ? Object.values(value) : []
-const players = computed(() => list(bank.value?.players))
+const players = computed(() => bank.value ? list(bank.value.players) : roster.value)
 const party = computed(() => partyState.value?.party || null)
 const inviteablePlayers = computed(() => party.value?.isOwner
   ? list(partyState.value?.players).filter(p => !p.isSelf && p.name && !list(party.value.members).some(m => m.name === p.name))
@@ -179,6 +180,7 @@ function unpack(value) {
 function switchView(next) {
   if (busy.value) return
   view.value = next; confirmation.value = null; confirmLeave.value = false
+  bank.value=null; partyState.value=null; roster.value=[]
   epoch++; refresh()
 }
 async function refresh() {
@@ -190,7 +192,7 @@ async function refresh() {
   const bankNeeded = page === 'bank' || page === 'players'
   const partyNeeded = ['party','dealer','loans'].includes(page)
   const code = '(function() if not ('+mpActive+') then return {online=false} end local r={online=true}; '+
-    (bankNeeded ? 'if careerMPBanking and careerMPBanking.getUiState then local ok,v=pcall(careerMPBanking.getUiState); if ok then r.bank=v end end; ' : '')+
+    (bankNeeded ? 'if careerMPBanking and careerMPBanking.getUiState then local ok,v=pcall(careerMPBanking.getUiState); if ok then r.bank=v end end; if MPVehicleGE and MPVehicleGE.getPlayers then local nickname=MPConfig and MPConfig.getNickname and MPConfig.getNickname(); r.roster={}; for _,p in pairs(MPVehicleGE.getPlayers() or {}) do if type(p)=="table" then r.roster[#r.roster+1]={id=p.playerID or p.id,name=p.name,formatted_name=p.formatted_name or p.formattedName or p.name,isSelf=p.name==nickname} end end end; ' : '')+
     (partyNeeded ? 'if careerMPPartySharedVehicles and careerMPPartySharedVehicles.getUiState then local ok,v=pcall(careerMPPartySharedVehicles.getUiState); if ok then r.party=v end end; ' : '')+
     'return r end)()'
   try {
@@ -199,8 +201,9 @@ async function refresh() {
     online.value = data?.online === true
     bank.value = online.value ? unpack(data?.bank) : null
     partyState.value = online.value ? unpack(data?.party) : null
+    roster.value = online.value ? list(data?.roster) : []
   } catch {
-    if (alive && request === epoch) { online.value=false; bank.value=null; partyState.value=null }
+    if (alive && request === epoch) { online.value=false; bank.value=null; partyState.value=null; roster.value=[] }
   } finally {
     refreshing = false
     if (alive && refreshAgain) { refreshAgain=false; refresh() }
@@ -272,6 +275,7 @@ onBeforeUnmount(() => { alive=false; epoch++; clearInterval(timer); clearTimeout
 .cmp-tabs { display:flex; flex-wrap:wrap; gap:.3rem; }
 .cmp-tabs button { border:1px solid rgba(128,128,128,.4); border-radius:.4rem; background:rgba(128,128,128,.15); color:inherit; padding:.4rem .55rem; cursor:pointer; }
 .cmp-tabs button.selected { background:#365c91; color:white; }
+.cmp-back { color:inherit; background:transparent; border:1px solid rgba(128,128,128,.5); border-radius:.4rem; padding:.5rem; }
 .cmp-note { padding:.5rem; border-radius:.35rem; background:rgba(128,128,128,.16); font-size:.82rem; }
 .cmp-balance { font-size:1.35rem; }
 .cmp-phone label { display:flex; flex-direction:column; gap:.25rem; }
