@@ -93,6 +93,7 @@ local function resolveConfiguredCareerMPProfile(serverProfile)
     "career profile selected mode=" .. selectedMode ..
     " profile=" .. selected ..
     " serverProfile=" .. tostring(serverProfile))
+  if M.checkSavedCareerMap and not M.checkSavedCareerMap(selected) then return nil end
   return selected
 end
 '''
