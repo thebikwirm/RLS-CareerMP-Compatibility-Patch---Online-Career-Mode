@@ -370,6 +370,120 @@ local function connectToServer(ip, port, name, skipModWarning)
         end""")
     return network, manager
 
+def patch_map_redirect(network: str) -> str:
+    """One-shot join redirect, carried through the orderly leave Lua reload."""
+    marker = "-- CareerMP040 saved-map redirect"
+    if marker in network:
+        return network
+
+    def replace(old: str, new: str) -> None:
+        nonlocal network
+        if network.count(old) != 1:
+            raise RuntimeError("Unexpected map redirect anchor: " + old[:100])
+        network = network.replace(old, new, 1)
+
+    replace("local careerLeaveWarned\n", """local careerLeaveWarned
+-- CareerMP040 saved-map redirect
+local careerRedirect
+local careerRedirectConnecting = false
+local function validCareerRedirect(r)
+    return type(r) == "table" and type(r.map) == "string" and #r.map <= 100
+        and r.map:match("^[%w_%-]+$")
+        and type(r.address) == "string" and #r.address <= 253
+        and r.address:match("^[%w%.%-]+$")
+        and type(r.port) == "number" and r.port % 1 == 0 and r.port >= 1 and r.port <= 65535
+        and type(r.name) == "string" and #r.name <= 100
+        and type(r.profile) == "string" and r.profile:match("^[A-Za-z0-9][A-Za-z0-9_-]*$")
+end
+function M.careerMP040QueueRedirect(map, address, port, name, profile)
+    if careerRedirect or careerLeavePhase or not isMpSession or isGoingMpSession then return false end
+    local mode, career = overhaul_shell_gameMode, overhaul_career_career
+    if (mode and mode.isActive and mode.isActive()) or
+       (career and career.isActive and career.isActive()) then return false end
+    local r = {map=map, address=address, port=port, name=name, profile=profile, stage="queued"}
+    if not validCareerRedirect(r) then return false end
+    if currentServer and currentServer.map and currentServer.map:match("^/?levels/([^/]+)/") == map then return false end
+    if currentServer and tostring(currentServer.ip):lower() == address:lower() and tonumber(currentServer.port) == port then return false end
+    careerRedirect = r
+    guihooks.trigger("toastrMsg", {type="info", title="Redirecting career", msg="Your saved career is on " .. name .. ". Connecting there."})
+    return true
+end
+function M.careerMP040RedirectExpected()
+    if careerRedirect and careerRedirect.stage == "arrival" then return deepcopy(careerRedirect) end
+end
+function M.careerMP040CompleteRedirect()
+    if careerRedirect and careerRedirect.stage == "arrival" then careerRedirect = nil end
+end
+""")
+    replace("local function connectToServer(ip, port, name, skipModWarning)\n",
+            """local function connectToServer(ip, port, name, skipModWarning)
+    if careerRedirect and not careerRedirectConnecting then
+        if careerRedirect.stage ~= "arrival" then
+            log("W", "CareerMP040", "Connect refused while saved-map redirect is in progress")
+            return
+        end
+        -- A manual connection is a new attempt, not an automatic redirect loop.
+        careerRedirect = nil
+    end
+""")
+    replace("            careerLeavePhase = nil\n        end\n        MPModManager.reloadLuaReloadWithDelay()",
+            """            careerLeavePhase = nil
+            if careerRedirect and careerRedirect.stage == "leaving" then
+                careerRedirect.stage = "reload"
+                log("I", "CareerMP040", "Redirect resources cleaned; waiting for Lua reload")
+            end
+        end
+        MPModManager.reloadLuaReloadWithDelay()""")
+    # The frame poll runs outside the career start and network event callbacks.
+    poll = list(re.finditer(r"(?m)^([ \t]*)pollProxyMap\([A-Za-z_]\w*\)[ \t]*$", network))
+    if len(poll) != 1:
+        raise RuntimeError("Missing redirect frame polling anchor")
+    m = poll[0]
+    network = network[:m.end()] + """
+    if careerRedirect and careerRedirect.stage == "queued" then
+        careerRedirect.stage = "leaving"
+        careerLeavePhase = "ready"
+        log("I", "CareerMP040", "Redirect leaving wrong-map session before career activation")
+        M.leaveServer(true)
+        return
+    end
+    if careerRedirect and careerRedirect.stage == "connect" then
+        if launcherConnected and not isMpSession and not isGoingMpSession
+            and not missionGroupPresent() then
+            local r = careerRedirect
+            r.stage = "arrival"
+            careerRedirectConnecting = true
+            log("I", "CareerMP040", "Redirect connecting to " .. r.map .. " at " .. r.address .. ":" .. tostring(r.port))
+            local ok, err = pcall(M.connectToServer, r.address, r.port, r.name, false)
+            careerRedirectConnecting = false
+            if not ok then
+                log("E", "CareerMP040", "Redirect connection failed: " .. tostring(err))
+                careerRedirect = nil
+            end
+            return
+        elseif os.time() - careerRedirect.loadedAt > 120 then
+            guihooks.trigger("toastrMsg", {type="error", title="Redirect timed out", msg="Connect to " .. careerRedirect.name .. " manually."})
+            careerRedirect = nil
+        end
+    end
+""" + network[m.end():]
+    replace("isMpSession = isMpSession}", """isMpSession = isMpSession,
+            careerRedirect = careerRedirect and (careerRedirect.stage == "reload" or careerRedirect.stage == "arrival") and careerRedirect or nil}""")
+    replace("isMpSession = data and data.isMpSession",
+            """isMpSession = data and data.isMpSession
+    local redirect = data and data.careerRedirect
+    if validCareerRedirect(redirect) then
+        if redirect.stage == "reload" and not isMpSession then
+            careerRedirect = redirect
+            careerRedirect.stage = "connect"
+            careerRedirect.loadedAt = os.time()
+            log("I", "CareerMP040", "Saved-map redirect restored after Lua reload")
+        elseif redirect.stage == "arrival" then
+            careerRedirect = redirect
+        end
+    end""")
+    return network
+
 def with_resources_ready_hook(built: Path) -> Path:
     """Upgrade existing experimental builds without reapplying upstream PRs."""
     import os
@@ -395,13 +509,14 @@ def with_resources_ready_hook(built: Path) -> Path:
         if not ok then log('E', 'CareerMP040', 'Resources-ready hook failed: '..tostring(err)) end
 ''' + anchor, 1)
         network, source = patch_safe_leave(network, source)
+        network = patch_map_redirect(network)
         vehicle_path = "lua/ge/extensions/MPVehicleGE.lua"
         vehicle = patch_vehicle_paints(archive.read(vehicle_path).decode("utf-8"))
         changes = {manager_path: source.encode("utf-8"), network_path: network.encode("utf-8"),
                    vehicle_path: vehicle.encode("utf-8")}
         if all(archive.read(n) == data for n, data in changes.items()):
             return built
-        target = built.with_name(built.stem + "-map-ready-v6.zip")
+        target = built.with_name(built.stem + "-map-ready-v7.zip")
         # Reuse our previous derived archive only if it is exactly the expected
         # upgrade of this build. Never overwrite an unrelated existing file.
         if target.exists():
