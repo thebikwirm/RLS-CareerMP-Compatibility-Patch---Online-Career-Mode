@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 from pathlib import Path
 import subprocess
 import sys
@@ -11,6 +12,16 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "deploy_server_040.py"
+sys.path.insert(0, str(ROOT / "scripts"))
+from deploy_server_040 import RLS_NAME, prepare_rls
+from rls_280_careermp_phone import PHONE_FILES, patch_careermp_phone
+
+REQUIRED = {
+    "lua/ge/extensions/overhaul/ui/routes.lua": "CareerMP040 coalesced UI route refresh",
+    "lua/ge/extensions/overhaul/events/fre/host.lua": "CareerMP040 FRE lifetime guard",
+    "lua/ge/extensions/overhaul/world/levelProxy.lua": "function M.careerMP040MapReady(",
+    "lua/ge/extensions/overhaul/career/saveSystem.lua": "function M.careerMP040Save(",
+}
 
 
 def make_zip(path: Path, entries: dict[str, str]) -> None:
@@ -39,6 +50,9 @@ class DeploymentTests(unittest.TestCase):
         make_zip(self.build / "Resources" / "Client" / "CareerMP.zip", {"new.txt": "new"})
         self.config = self.server / "Resources" / "Server" / "CareerMP" / "config.json"
         self.config.write_text('{"keep":true}')
+        directory = self.build / "Resources/Server/CareerMP/config/mapServers.json"
+        directory.parent.mkdir(parents=True)
+        directory.write_text('{"version":1,"enabled":false}')
 
     def run_deploy(self, *extra):
         return subprocess.run([sys.executable, str(SCRIPT), "--server-root", str(self.server),
@@ -68,57 +82,75 @@ class DeploymentTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.old_lua.read_text(), "old-server")
 
-    def test_rls_overlay_replaces_only_matching_entry(self):
-        full = self.server / "Resources" / "Client" / "rls_career_overhaul_v2.8.0_beta.zip"
-        entries = {f"other/file-{i}.txt": f"value{i}" for i in range(12)}
-        entries["patched.lua"] = "old"
+    def prepare_fixture(self, additions=None, *, originals=None, slim=False):
+        full = self.server / "Resources/Client" / RLS_NAME
+        entries = {} if slim else {f"other/file-{i}.txt": f"value{i}" for i in range(40)}
+        original = {name: "old" for name in REQUIRED}
+        original["patched.lua"] = "old"
+        entries.update(original)
         make_zip(full, entries)
+        changes = {name: data.encode() for name, data in REQUIRED.items()}
+        changes["patched.lua"] = b"new"
+        changes.update(additions or {})
+        if originals:
+            original.update(originals)
         overlay = self.build / "RLS-OVERLAY-ONLY"
-        overlay.mkdir()
-        (overlay / "patched.lua").write_text("new")
+        for name, data in changes.items():
+            path = overlay / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        manifest = {"rls_archive": RLS_NAME, "files": {
+            name: {
+                "original_sha256": hashlib.sha256(original[name].encode()).hexdigest() if name in original else None,
+                "patched_sha256": hashlib.sha256(data).hexdigest(),
+            } for name, data in changes.items()
+        }}
+        (self.build / "rls-overlay-manifest.json").write_text(json.dumps(manifest))
+        return full
+
+    def test_rls_overlay_replaces_only_matching_entry(self):
+        full = self.prepare_fixture()
         result = self.run_deploy("--patch-rls")
         self.assertEqual(result.returncode, 0, result.stderr)
         with zipfile.ZipFile(full) as z:
             self.assertEqual(z.read("patched.lua"), b"new")
             self.assertEqual(z.read("other/file-1.txt"), b"value1")
 
-    def test_rls_allows_only_known_new_phone_assets(self):
-        full = self.server / "Resources" / "Client" / "rls_career_overhaul_v2.8.0_beta.zip"
-        entries = {f"other/file-{i}.txt": f"value{i}" for i in range(12)}
-        entries["patched.lua"] = "old"
-        make_zip(full, entries)
-        overlay = self.build / "RLS-OVERLAY-ONLY"
-        (overlay / "gameplay/overhaul/phone/apps").mkdir(parents=True)
-        (overlay / "ui/ui-vue/mods/careermp/phone").mkdir(parents=True)
-        (overlay / "patched.lua").write_text("new")
-        (overlay / "gameplay/overhaul/phone/apps/careermp-online.json").write_text('{"id":"careermp-online"}')
-        (overlay / "ui/ui-vue/mods/careermp/phone/CareerMPHome.vue").write_text("<template/>")
+    def test_rls_allows_all_generated_phone_assets(self):
+        phone = {}
+        patch_careermp_phone(phone)
+        self.assertEqual(set(phone), PHONE_FILES)
+        full = self.prepare_fixture(phone)
+        before = full.read_bytes()
+        preflight = self.run_deploy("--patch-rls", "--dry-run")
+        self.assertEqual(preflight.returncode, 0, preflight.stderr)
+        self.assertEqual(full.read_bytes(), before)
         result = self.run_deploy("--patch-rls")
         self.assertEqual(result.returncode, 0, result.stderr)
         with zipfile.ZipFile(full) as z:
-            self.assertEqual(z.read("patched.lua"), b"new")
-            self.assertEqual(z.read("gameplay/overhaul/phone/apps/careermp-online.json"), b'{"id":"careermp-online"}')
-            self.assertEqual(z.read("ui/ui-vue/mods/careermp/phone/CareerMPHome.vue"), b"<template/>")
+            for name, data in phone.items():
+                self.assertEqual(z.read(name), data)
 
     def test_rls_unknown_new_assets_rejected(self):
-        full = self.server / "Resources" / "Client" / "rls_career_overhaul_v2.8.0_beta.zip"
-        entries = {f"other/file-{i}.txt": f"value{i}" for i in range(12)}
-        make_zip(full, entries)
-        overlay = self.build / "RLS-OVERLAY-ONLY"
-        overlay.mkdir()
-        (overlay / "unapproved.lua").write_text("wrong")
+        self.prepare_fixture({"unapproved.lua": b"wrong"})
         result = self.run_deploy("--patch-rls")
         self.assertNotEqual(result.returncode, 0)
+        self.assertIn("unapproved.lua", result.stderr)
         self.assertEqual(self.old_lua.read_text(), "old-server")
 
+    def test_missing_original_phone_asset_rejected_even_with_known_prior_deployment(self):
+        name = sorted(PHONE_FILES)[0]
+        full = self.prepare_fixture({name: b"new"}, originals={name: "original"})
+        manifest = json.loads((self.build / "rls-overlay-manifest.json").read_text())
+        with self.assertRaisesRegex(RuntimeError, "missing:"):
+            prepare_rls(full, self.build / "RLS-OVERLAY-ONLY", Path(self.temp.name),
+                        manifest, previously_installed=True)
+
     def test_slim_rls_target_rejected(self):
-        full = self.server / "Resources" / "Client" / "rls_career_overhaul_v2.8.0_beta.zip"
-        make_zip(full, {"patched.lua": "old"})
-        overlay = self.build / "RLS-OVERLAY-ONLY"
-        overlay.mkdir()
-        (overlay / "patched.lua").write_text("new")
+        self.prepare_fixture(slim=True)
         result = self.run_deploy("--patch-rls")
         self.assertNotEqual(result.returncode, 0)
+        self.assertIn("slim source", result.stderr)
         self.assertEqual(self.old_lua.read_text(), "old-server")
 
 
