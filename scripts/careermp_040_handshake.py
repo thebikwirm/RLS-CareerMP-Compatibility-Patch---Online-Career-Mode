@@ -19,6 +19,13 @@ def patch_client_handshake(entries: dict[str, bytes]) -> None:
     prelude = '''-- CareerMP040 negotiated Overhaul-only session
 local modeConfirmed = false
 local modeReadySent = false
+local mapServers
+-- Read-only snapshot of the directory advertised by the connected server.
+function M.getMapServers()
+  if modeConfirmed and mapServers and MPCoreNetwork and MPCoreNetwork.isMPSession
+    and MPCoreNetwork.isMPSession() then return deepcopy(mapServers) end
+end
+
 local function rxCareerModeReadyAck(data)
   local ok, payload = pcall(jsonDecode, data)
   if not ok or type(payload) ~= "table" or payload.protocol ~= 1
@@ -40,6 +47,20 @@ local function rxCareerModeConfig(data)
   if not ok or type(payload) ~= "table" or payload.protocol ~= 1 or payload.mode ~= "overhaul" then
     log("E", logTag, "RLS Overhaul session refused by server")
     return
+  end
+  mapServers = nil
+  local directory = payload.mapServers
+  if type(directory) == "table" and directory.version == 1
+    and type(directory.maps) == "table" and type(directory.currentMap) == "string"
+    and type(directory.maps[directory.currentMap]) == "table" then
+    local server = MPCoreNetwork and MPCoreNetwork.getCurrentServer and MPCoreNetwork.getCurrentServer()
+    local level = server and type(server.map) == "string" and server.map:match("^/?levels/([^/]+)/")
+    if level == directory.currentMap then
+      mapServers = deepcopy(directory)
+      log("I", logTag, "CareerMP040 map directory received; currentMap=" .. directory.currentMap)
+    else
+      log("W", logTag, "CareerMP040 map directory currentMap does not match connected server map")
+    end
   end
   modeConfirmed = true
   log("I", logTag, "CareerMP040 mode negotiation accepted; requesting career sync")
@@ -194,6 +215,7 @@ end
 \tsyncRequested = false
   modeConfirmed = false
   modeReadySent = false
+  mapServers = nil
   reconnectHelloElapsed = 0
   helloCooldown = 0''', 1)
         sync = '''local function rxCareerSync(data)
@@ -244,6 +266,7 @@ end
 \tsyncRequested = false
   modeConfirmed = false
   modeReadySent = false
+  mapServers = nil
   reconnectHelloElapsed = 0
   helloCooldown = 0''', 1)
     sync = '''local function rxCareerSync(data)
