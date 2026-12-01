@@ -501,6 +501,134 @@ end
     end""")
     return network
 
+def patch_prejoin_map_redirect(network: str) -> str:
+    """Redirect an explicitly selected existing profile before mounting server mods."""
+    marker = "-- CareerMP040 prejoin saved-map redirect"
+    if marker in network:
+        return network
+    anchor = "local function connectToServer(ip, port, name, skipModWarning)"
+    if network.count(anchor) != 1:
+        raise RuntimeError("Unexpected prejoin connection declaration")
+    network = network.replace(anchor, """-- CareerMP040 prejoin saved-map redirect
+local function readPrejoinMap(ip, port)
+    -- This directory is operator-provisioned, not accepted from arbitrary
+    -- server listings. Only consider endpoints listed in this local file.
+    local directory = jsonReadFile("/settings/rls_careermp_map_servers.json")
+    if type(directory) ~= "table" or directory.version ~= 1 or directory.enabled ~= true
+        or type(directory.maps) ~= "table" then return end
+    local selected
+    for id, entry in pairs(directory.maps) do
+        if type(entry) == "table" and entry.enabled ~= false and type(entry.address) == "string"
+            and entry.address:lower() == tostring(ip):lower() and entry.port == tonumber(port) then
+            if selected then return end -- ambiguous endpoint
+            selected = id
+        end
+    end
+    if not selected then return end
+    local config = jsonReadFile("/settings/rls_careermp_profile.json")
+    -- Server-selected names and new profiles are not known safely before
+    -- server negotiation. Only pre-route an explicit existing local save.
+    if type(config) ~= "table" or config.mode ~= "existing" then return end
+    local profile = config.profileName
+    if type(profile) ~= "string" or not profile:match("^[A-Za-z0-9][A-Za-z0-9_-]*$") then return end
+    local folder = "/settings/cloud/overhaul/saves/" .. profile
+    if not FS:directoryExists(folder) then return end
+    local newest, metadata
+    local function seq(info)
+        local n = info.saveSequence
+        if type(n) == "number" and n >= 0 and n < math.huge and n % 1 == 0 then return n end
+    end
+    local function older(a, b)
+        local left, right = seq(a), seq(b)
+        if (left ~= nil) ~= (right ~= nil) then return left == nil end
+        if left and right and left ~= right then return left < right end
+        return a.date < b.date
+    end
+    for _, slot in pairs(FS:directoryList(folder, false, true) or {}) do
+        local info = jsonReadFile(slot .. "/info.json")
+        if type(info) == "table" and type(info.date) == "string" and not info.corrupted
+            and (not metadata or older(metadata, info)) then
+            newest, metadata = slot, info
+        end
+    end
+    if not newest then return end
+    local general = jsonReadFile(newest .. "/career/general.json")
+    local level = type(general) == "table" and general.level
+    if type(level) ~= "string" or level == selected then return end
+    local target = directory.maps[level]
+    if type(target) ~= "table" or target.enabled == false then return end
+    local r = {map=level, address=target.address, port=target.port, name=target.name, profile=profile, stage="arrival"}
+    if not validCareerRedirect(r) then return end
+    if r.address:lower() == tostring(ip):lower() and r.port == tonumber(port) then return end
+    return r
+end
+
+local function connectToServer(ip, port, name, skipModWarning)""", 1)
+    anchor = "if ip and port then -- Direct connect"
+    if network.count(anchor) != 1:
+        raise RuntimeError("Unexpected BeamMP direct connection anchor")
+    network = network.replace(anchor, """if not careerRedirectConnecting and not careerRedirect and ip and port then
+        local ok, r = pcall(readPrejoinMap, ip, port)
+        if ok and r then
+            careerRedirect = r
+            log("I", "CareerMP040", "Prejoin saved-map redirect to " .. r.map .. " at " .. r.address .. ":" .. tostring(r.port))
+            guihooks.trigger("toastrMsg", {type="info", title="Career destination", msg="Connecting directly to " .. r.name})
+            ip, port, name, skipModWarning = r.address, r.port, r.name, false
+        elseif not ok then
+            log("W", "CareerMP040", "Prejoin map lookup failed: " .. tostring(r))
+        end
+    end
+    """ + anchor, 1)
+    # The in-game hot teardown demonstrably still crashes. Refuse the late
+    # auto-redirect and preserve the admission guard instead.
+    anchor = '    careerRedirect = r\n    guihooks.trigger("toastrMsg", {type="info", title="Redirecting career", msg="Your saved career is on " .. name .. ". Connecting there."})\n    return true'
+    if network.count(anchor) != 1:
+        raise RuntimeError("Unexpected late redirect anchor")
+    return network.replace(anchor, """    log("W", "CareerMP040", "Late redirect requires a fresh game launch; saved map " .. map .. " at " .. address .. ":" .. tostring(port))
+    guihooks.trigger("toastrMsg", {type="error", title="Career on another map",
+        msg="Close BeamNG and connect to " .. name .. " (" .. address .. ":" .. tostring(port) .. "). Hot map switching is disabled."})
+    return false""", 1)
+
+
+def seed_local_map_directory(source: Path) -> None:
+    """Provision the local prejoin directory from the two operator configs."""
+    import json
+    import os
+    roots = [Path("D:/beamng_server_west"), Path("D:/beamng_server_east")]
+    configs = [root / "Resources/Server/CareerMP/config/mapServers.json" for root in roots]
+    if not all(p.is_file() for p in configs):
+        print("NOTE: no local two-server map directory found; prejoin redirect is not provisioned.")
+        return
+    try:
+        west, east = [json.loads(p.read_text(encoding="utf-8-sig")) for p in configs]
+        if not all(isinstance(c, dict) and c.get("version") == 1 and c.get("enabled") is True for c in (west, east)):
+            raise ValueError("both server map directories must be enabled, version 1")
+        maps = west.get("maps")
+        if not isinstance(maps, dict) or maps != east.get("maps") or west.get("currentMap") == east.get("currentMap"):
+            raise ValueError("server map directories must agree and have distinct currentMap values")
+        if not all(isinstance(maps.get(c.get("currentMap")), dict) and maps[c["currentMap"]].get("enabled") is not False for c in (west, east)):
+            raise ValueError("missing or disabled current map")
+        mod_root = next((p for p in source.parents if p.name.lower() == "mods"), None)
+        if mod_root is None:
+            raise ValueError("installed client is not inside the user mods directory")
+        settings = mod_root.parent / "settings"
+        settings.mkdir(parents=True, exist_ok=True)
+        target = settings / "rls_careermp_map_servers.json"
+        # Explicit local installer provision; no remote or third-party directory.
+        payload = {"version": 1, "enabled": True, "maps": maps}
+        if target.exists():
+            if json.loads(target.read_text(encoding="utf-8-sig")) != payload:
+                print(f"NOTE: preserving existing {target}; review or remove it to regenerate from your servers.")
+            else:
+                print(f"Prejoin map directory already current: {target}")
+            return
+        with target.open("x", encoding="utf-8") as out:
+            json.dump(payload, out, indent=4)
+            out.write("\n")
+        print(f"Provisioned prejoin map directory: {target}")
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        print(f"NOTE: prejoin map directory not provisioned: {exc}")
+
 def with_resources_ready_hook(built: Path) -> Path:
     """Upgrade existing experimental builds without reapplying upstream PRs."""
     import os
@@ -527,13 +655,14 @@ def with_resources_ready_hook(built: Path) -> Path:
 ''' + anchor, 1)
         network, source = patch_safe_leave(network, source)
         network = patch_map_redirect(network)
+        network = patch_prejoin_map_redirect(network)
         vehicle_path = "lua/ge/extensions/MPVehicleGE.lua"
         vehicle = patch_vehicle_paints(archive.read(vehicle_path).decode("utf-8"))
         changes = {manager_path: source.encode("utf-8"), network_path: network.encode("utf-8"),
                    vehicle_path: vehicle.encode("utf-8")}
         if all(archive.read(n) == data for n, data in changes.items()):
             return built
-        target = built.with_name(built.stem + "-map-ready-v9.zip")
+        target = built.with_name(built.stem + "-map-ready-v10.zip")
         # Reuse our previous derived archive only if it is exactly the expected
         # upgrade of this build. Never overwrite an unrelated existing file.
         if target.exists():
@@ -591,6 +720,7 @@ def install(source: Path, built: Path) -> None:
     expected = digest(built)
     if before == expected:
         print(f"Already installed: {source}")
+        seed_local_map_directory(source)
         return
     with zipfile.ZipFile(source) as stock, zipfile.ZipFile(built) as test:
         if test.testzip() is not None:
@@ -632,6 +762,7 @@ def install(source: Path, built: Path) -> None:
             raise RuntimeError(f"Installed file verification failed. Restore from {backup}")
     finally:
         tmp.unlink(missing_ok=True)
+    seed_local_map_directory(source)
     print(f"Installed verified test ZIP: {source}")
     print(f"SHA-256: {expected}")
     print("To restore, close BeamNG and copy the backup over the installed ZIP.")
