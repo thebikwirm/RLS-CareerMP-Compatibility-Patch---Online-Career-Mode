@@ -482,6 +482,16 @@ end
             careerRedirect = redirect
         end
     end""")
+    # Do not let the original in-session Join shortcut unload all mounted
+    # resources and immediately start a new connection. The one-shot redirect
+    # reconnects only after its controlled leave/reload.
+    replace("if isMpSession then log('W', 'connectToServer', 'Already in an MP Session! Leaving server!') M.leaveServer() end",
+            """if isMpSession or isGoingMpSession then
+        log("W", "CareerMP040", "Direct join blocked while multiplayer session is active; leave safely first")
+        guihooks.trigger("toastrMsg", {type="warning", title="Leave current server first",
+            msg="Save and use Leave Server before connecting to another map."})
+        return
+    end""")
     return network
 
 def with_resources_ready_hook(built: Path) -> Path:
@@ -516,7 +526,7 @@ def with_resources_ready_hook(built: Path) -> Path:
                    vehicle_path: vehicle.encode("utf-8")}
         if all(archive.read(n) == data for n, data in changes.items()):
             return built
-        target = built.with_name(built.stem + "-map-ready-v7.zip")
+        target = built.with_name(built.stem + "-map-ready-v8.zip")
         # Reuse our previous derived archive only if it is exactly the expected
         # upgrade of this build. Never overwrite an unrelated existing file.
         if target.exists():
