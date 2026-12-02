@@ -948,6 +948,125 @@ local deferredDbWrite""")
         log("I", "CareerMP040", "Final mod reconciliation complete")""")
     return manager
 
+def patch_retained_session_resources(network: str, manager: str) -> tuple[str, str]:
+    """Leave native session teardown intact, but never delete mounted ZIPs on exit.
+
+    The stock launcher copies/renames resource ZIPs even if they are identical.
+    Until a verified reuse protocol is available, refuse a second connection
+    in the same process when previous session resources remain mounted.
+    """
+    marker = "-- CareerMP040 retained session resources"
+    if marker in network and marker in manager:
+        return network, manager
+    if marker in network or marker in manager:
+        raise RuntimeError("Partially applied retained resource patch")
+
+    def replace(source: str, old: str, new: str) -> str:
+        if source.count(old) != 1:
+            raise RuntimeError("Unexpected retained resource anchor: " + old[:100])
+        return source.replace(old, new, 1)
+
+    network = replace(network, "local careerLeaveWarned\n", """local careerLeaveWarned
+-- CareerMP040 retained session resources
+local retainedSessionResources = false
+local processExiting = false
+
+function M.careerMP040IsProcessExiting() return processExiting end
+
+-- This is a native exit hook, not an alternative to the RLS save hook.
+-- Do not disconnect/delete vehicles or request Lua reload during process exit.
+function M.onPreExit()
+    processExiting = true
+    log("I", "CareerMP040", "Process exit: retaining mounted server resources")
+end
+
+local function hasSessionArchives()
+    for _, path in ipairs(FS:findFiles("/mods/multiplayer", "*.zip", -1, false, false) or {}) do
+        local name = path:gsub("\\\\", "/"):match("([^/]+)$")
+        if name and name:lower() ~= "beammp.zip" then return true end
+    end
+    return false
+end
+""")
+    # This guard runs before any prejoin routing or launcher resource request.
+    network = replace(network, "local function connectToServer(ip, port, name, skipModWarning)\n",
+        """local function connectToServer(ip, port, name, skipModWarning)
+    if processExiting then return end
+    if not isMpSession and not isGoingMpSession and (retainedSessionResources or hasSessionArchives()) then
+        log("W", "CareerMP040", "Join blocked: previous server resources retained; fresh launcher start required")
+        guihooks.trigger("toastrMsg", {type="warning", title="Restart required",
+            msg="Server mods are still mounted. Restart BeamMP before joining another server."})
+        return
+    end
+""")
+    # The existing orderly leave job still finishes the career before this
+    # point. Keep the network disconnect, session hooks, vehicle cleanup and
+    # endActiveGameMode; only drop the subsequent archive cleanup / Lua reload.
+    callback = """callback = function()
+        if careerLeavePhase == "cleanup" then
+            log("I", "CareerMP040", "Game mode ended; cleaning multiplayer resources")
+            local ok, err = pcall(MPModManager.cleanUpSessionMods)
+            if not ok then
+                log("E", "CareerMP040", "Resource cleanup failed: " .. tostring(err))
+                guihooks.trigger("toastrMsg", {type="error", title="Restart required", msg="Close BeamNG before reconnecting."})
+                return
+            end
+            careerLeavePhase = nil
+            if careerRedirect and careerRedirect.stage == "leaving" then
+                careerRedirect.stage = "reload"
+                log("I", "CareerMP040", "Redirect resources cleaned; waiting for Lua reload")
+            end
+        end
+        MPModManager.reloadLuaReloadWithDelay()
+    end"""
+    network = replace(network, callback, """callback = function()
+        careerLeavePhase = nil
+        log("I", "CareerMP040", "Game mode ended; retaining server resources at main menu")
+        if careerRedirect and careerRedirect.stage == "leaving" then
+            careerRedirect = nil
+        end
+    end""")
+    # Match the actual executable send line regardless of indentation.
+    pattern = r"(?m)^([ \t]*)send\('QS'\)[ \t]*(?:--[^\n]*)?$"
+    matches = list(re.finditer(pattern, network))
+    if len(matches) != 1:
+        raise RuntimeError("Unexpected session disconnect send anchor")
+    m = matches[0]
+    indent = m.group(1)
+    network = network[:m.start()] + indent + """if processExiting then return end
+    if isMpSession or isGoingMpSession or hasSessionArchives() then
+        retainedSessionResources = true
+    end
+""" + m.group(0) + network[m.end():]
+    network = replace(network, "local function onClientEndMission(mission)\n",
+        """local function onClientEndMission(mission)
+    if processExiting or (not isMpSession and not isGoingMpSession) then return end
+""")
+    # Persist the restart requirement even if a user requests Ctrl+L.
+    network = replace(network, "return {currentServer = currentServer,",
+        """return {currentServer = currentServer,
+            careerMP040RetainedResources = retainedSessionResources,""")
+    network = replace(network, "local function onDeserialized(data)\n",
+        """local function onDeserialized(data)
+    retainedSessionResources = data and data.careerMP040RetainedResources == true or false
+""")
+
+    # The launcher PreGame removes previous session files before starting the
+    # process. Do not remove archives from onExtensionLoaded (also runs on
+    # Lua reload), onBeamMPServerLeave or onExit.
+    manager = replace(manager, "cleanUpSessionMods() -- removes any leftover session mods",
+        'log("I", "CareerMP040", "Leaving session: server ZIPs retained")')
+    startup = list(re.finditer(r"(?m)^([ \t]*)cleanUpSessionMods\(\)[ \t]*\n([ \t]*--extensionLoader\(\))", manager))
+    if len(startup) != 1:
+        raise RuntimeError("Unexpected startup mod cleanup anchor")
+    m = startup[0]
+    manager = manager[:m.start()] + m.group(1) + marker + "\n" + m.group(1) + 'log("I", "CareerMP040", "Startup: launcher owns cold resource cleanup")\n' + m.group(2) + manager[m.end():]
+    manager = replace(manager, "M.onExit = cleanUpSessionMods", """M.onExit = function()
+    log("I", "CareerMP040", "Shutdown: skipping multiplayer ZIP deletion")
+end""")
+    return network, manager
+
+
 def with_resources_ready_hook(built: Path) -> Path:
     """Upgrade existing experimental builds without reapplying upstream PRs."""
     import os
@@ -977,13 +1096,14 @@ def with_resources_ready_hook(built: Path) -> Path:
         network = patch_map_redirect(network)
         network = patch_prejoin_map_redirect(network)
         network = patch_intentional_map_travel(network)
+        network, source = patch_retained_session_resources(network, source)
         vehicle_path = "lua/ge/extensions/MPVehicleGE.lua"
         vehicle = patch_vehicle_paints(archive.read(vehicle_path).decode("utf-8"))
         changes = {manager_path: source.encode("utf-8"), network_path: network.encode("utf-8"),
                    vehicle_path: vehicle.encode("utf-8")}
         if all(archive.read(n) == data for n, data in changes.items()):
             return built
-        target = built.with_name(built.stem + "-map-ready-v14.zip")
+        target = built.with_name(built.stem + "-map-ready-v15.zip")
         # Reuse our previous derived archive only if it is exactly the expected
         # upgrade of this build. Never overwrite an unrelated existing file.
         if target.exists():
