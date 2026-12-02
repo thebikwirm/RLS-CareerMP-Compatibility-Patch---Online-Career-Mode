@@ -116,3 +116,33 @@ transaction. Destination availability is not checked before committing;
 seamless reconnect, exact arrival placement, all vehicle relationship cases,
 multiplayer ledger consistency and simultaneous login protection remain
 to be tested or implemented.
+
+
+## v15 retained-resource shutdown experiment
+
+The patched client no longer deletes multiplayer ZIPs from its exit hook,
+extension-load hook, or normal server leave hook. Explicit Leave Server
+still waits for RLS career stop, disconnects and returns through the native
+endActiveGameMode continuation, but does not force a subsequent Lua reload.
+A process-exit flag prevents normal mission-end from initiating another
+leave workflow during native shutdown. RLS retains ownership of exit saving.
+
+The standard launcher removes stale session ZIPs before launching a fresh
+game process (PreGame/CheckMP, including when no_download is set). Local
+repository mods are governed by the game's active-mod settings; disable
+them separately if a BeamMP-only cold start is desired. No local repository
+archives are removed by this change.
+
+Same-process reconnect is intentionally blocked if session archives remain:
+the stock launcher's resource sync can overwrite/rename a mounted ZIP even
+when its contents match. Warm joining needs a launcher-side verified
+name+SHA-256 manifest, retention of matching files without replacement,
+and safe reconciliation of changed or extra resources before map load.
+Until then, restart using the existing travel ticket path.
+
+Test v15 by joining normally, saving manually, and closing the window.
+Look for "Process exit: retaining mounted server resources" and
+"Shutdown: skipping multiplayer ZIP deletion". Separately test Leave
+Server returning to main menu without "Deleting all multiplayer mods"
+or a forced Lua reload, then quit. The first target is a clean native
+shutdown, not yet seamless travel. Neither exit nor leave is runtime-tested.
