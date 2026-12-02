@@ -1026,6 +1026,12 @@ end
             careerRedirect = nil
         end
     end""")
+    # Guard before the orderly-career-stop branch, not after it.
+    declarations = list(re.finditer(r"(?m)^([ \t]*)(?:local[ \t]+function[ \t]+leaveServer|leaveServer[ \t]*=[ \t]*function)[ \t]*\([ \t]*[A-Za-z_]\w*[ \t]*\)[ \t]*(?:--[^\n]*)?$", network))
+    if len(declarations) != 1:
+        raise RuntimeError("Unexpected retained resource leave declaration")
+    decl = declarations[0]
+    network = network[:decl.end()] + "\n    if processExiting then return end" + network[decl.end():]
     # Match the actual executable send line regardless of indentation.
     pattern = r"(?m)^([ \t]*)send\('QS'\)[ \t]*(?:--[^\n]*)?$"
     matches = list(re.finditer(pattern, network))
@@ -1033,8 +1039,7 @@ end
         raise RuntimeError("Unexpected session disconnect send anchor")
     m = matches[0]
     indent = m.group(1)
-    network = network[:m.start()] + indent + """if processExiting then return end
-    if isMpSession or isGoingMpSession or hasSessionArchives() then
+    network = network[:m.start()] + indent + """if isMpSession or isGoingMpSession or hasSessionArchives() then
         retainedSessionResources = true
     end
 """ + m.group(0) + network[m.end():]
