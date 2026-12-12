@@ -74,6 +74,14 @@
       ]
     },
     {
+      "name": "sync-map-resources",
+      "displayName": "Share map resources (stop servers first)",
+      "configurePreset": "windows-dev",
+      "targets": [
+        "Sync_Shared_Map_Resources"
+      ]
+    },
+    {
       "name": "audit",
       "displayName": "Audit duplicate mods",
       "configurePreset": "windows-dev",
