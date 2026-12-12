@@ -1137,6 +1137,19 @@ def with_resources_ready_hook(built: Path) -> Path:
     print(f"Prepared resource-ready client: {target}")
     return target
 
+def verify_retention_client(path: Path) -> None:
+    """Check the actual archive, not just the derived filename or build version."""
+    with zipfile.ZipFile(path) as archive:
+        manager = archive.read("lua/ge/extensions/MPModManager.lua")
+        network = archive.read("lua/ge/extensions/MPCoreNetwork.lua")
+        if (b"Shutdown: skipping multiplayer ZIP deletion" not in manager or
+                b"Startup: launcher owns cold resource cleanup" not in manager or
+                b"Process exit: retaining mounted server resources" not in network or
+                b"M.onExit = cleanUpSessionMods" in manager):
+            raise RuntimeError(f"v15 resource-retention patch missing from {path}")
+    print(f"PASS: v15 resource retention verified in {path}", flush=True)
+
+
 def install(source: Path, built: Path) -> None:
     """Install an already-built test ZIP, backing up the exact current client."""
     import hashlib
@@ -1153,18 +1166,21 @@ def install(source: Path, built: Path) -> None:
     if os.name == "nt":
         rows = subprocess.check_output(["tasklist", "/FO", "CSV", "/NH"],
                                        text=True, errors="replace")
-        if any(row and row[0].lower().startswith("beamng") and
+        if any(row and row[0].lower().startswith(("beamng", "beammp")) and
                row[0].lower().endswith(".exe") for row in csv.reader(rows.splitlines())):
-            raise RuntimeError("Close BeamNG (and its launcher) before installing.")
+            raise RuntimeError("Close BeamNG and BeamMP Launcher before installing.")
 
     def digest(path: Path) -> str:
         with path.open("rb") as stream:
             return hashlib.file_digest(stream, "sha256").hexdigest()
 
     built = with_resources_ready_hook(built)
+    verify_retention_client(built)
+    print(f"Installing into: {source}", flush=True)
     before = digest(source)
     expected = digest(built)
     if before == expected:
+        verify_retention_client(source)
         print(f"Already installed: {source}")
         seed_local_map_directory(source)
         return
@@ -1208,6 +1224,7 @@ def install(source: Path, built: Path) -> None:
             raise RuntimeError(f"Installed file verification failed. Restore from {backup}")
     finally:
         tmp.unlink(missing_ok=True)
+    verify_retention_client(source)
     seed_local_map_directory(source)
     print(f"Installed verified test ZIP: {source}")
     print(f"SHA-256: {expected}")
