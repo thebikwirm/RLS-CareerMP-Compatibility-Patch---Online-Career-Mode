@@ -12,6 +12,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - name: Compile installer and travel patch Python sources
+        run: python -m py_compile scripts/prepare_beammp_perf_test.py scripts/rls_280_ui_loading.py scripts/patch_beammp_launcher_warm_join.py
       - name: Test warm launcher protocol source contracts
         run: python -m unittest discover -s tests -p 'test_beammp_warm_join.py' -v
       - name: Test retained multiplayer resources on leave and exit
