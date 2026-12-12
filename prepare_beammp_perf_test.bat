@@ -6,7 +6,7 @@ echo BEAMMP EXPERIMENTAL LOAD PERFORMANCE TEST
 echo ==========================================
 echo.
 echo 1. Prepare and optionally install client performance PRs
-echo 2. Prepare experimental launcher with local mod reuse (requires compilation)
+echo 2. Prepare experimental launcher with local reuse and warm join (requires compilation)
 echo 3. Install previously built test ZIP
 echo 4. Exit
 choice /C 1234 /N /M "Select [1/2/3/4]: "
@@ -61,8 +61,11 @@ if not errorlevel 1 goto launcher_ready
 python "%~dp0scripts\patch_beammp_launcher_local_reuse.py" "%LAUNCHER_SRC%" --apply
 if errorlevel 1 goto fail
 :launcher_ready
+python "%~dp0scripts\patch_beammp_launcher_warm_join.py" "%LAUNCHER_SRC%" --apply
+if errorlevel 1 goto fail
 echo.
 echo Experimental launcher SOURCE prepared. Compile it before testing.
+echo Warm join is not enabled in the Lua client yet.
 echo Set BEAMMP_REUSE_LOCAL_MODS=1 in the launch environment to enable it.
 echo Start the compiled launcher with --no-download to preserve the patched Lua client.
 echo Close BeamNG before editing or updating local mods.
