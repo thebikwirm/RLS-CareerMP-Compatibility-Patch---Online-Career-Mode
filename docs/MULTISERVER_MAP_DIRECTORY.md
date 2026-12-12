@@ -176,3 +176,66 @@ the existing committed travel ticket and arrival acknowledgement for
 same-process reconnect; keep restart recovery on failure. Test native
 shutdown first. No launcher compilation or runtime validation has yet
 been performed.
+
+
+## v16 same-process map travel and local launcher build
+
+The v15 and earlier procedures above are historical. For v16, intentional
+travel saves a destination checkpoint, stops RLS, disconnects the source
+server while retaining its mounted archives, and requests the destination
+using the launcher's warm protocol. The RLS travel hook no longer
+automatically quits the process. If the capability probe fails, travel is
+blocked before the checkpoint. If a committed transfer fails, the ticket is
+retained for manual restart recovery. This is experimental and not yet
+validated in game.
+
+### Build locally (Windows)
+
+Requirements: Git, Python 3.11+, CMake, Visual Studio or Visual Studio Build
+Tools with Desktop development with C++, an x64 MSVC toolset and Windows
+SDK, and vcpkg with its CMake toolchain. The launcher manifest supplies
+cpp-httplib, nlohmann-json, zlib, openssl and curl. Use Release and the
+x64-windows-static triplet. No GitHub Actions run is required.
+
+Close BeamNG and BeamMP Launcher. From the project root:
+
+    git pull
+    prepare_beammp_perf_test.bat
+
+Select option 3 to install v16, then run the BAT again and select option 2.
+Option 2 clones the experimental launcher source if needed, applies the
+local reuse and warm-transfer patches, checks for the installed build tools,
+and configures/builds the executable locally. It keeps the original installed
+launcher untouched. Repeated builds reuse the CMake build directory.
+
+If vcpkg is installed in a non-standard directory, set its root in CMD
+before running option 2 (substitute your actual folder):
+
+    set "VCPKG_ROOT=C:\vcpkg"
+    prepare_beammp_perf_test.bat
+
+CMake is detected on PATH or from the Visual Studio installation.
+Use CMAKE_EXE to override its location, and CMAKE_GENERATOR to explicitly
+select an installed generator if necessary. For Ninja, run from an x64
+Visual Studio developer command prompt.
+
+To build an already patched checkout directly:
+
+    python scripts/build_beammp_launcher.py --vcpkg "C:\vcpkg"
+
+The normal Visual Studio output is:
+
+    built-beammp-perf\BeamMP-Launcher\build-windows\Release\BeamMP-Launcher.exe
+
+Run this exact executable with --no-download, not the regular BeamMP
+shortcut. The helper prints the actual path and command after a successful
+build. To additionally enable the experimental local archive reuse:
+
+    set "BEAMMP_REUSE_LOCAL_MODS=1"
+    "built-beammp-perf\BeamMP-Launcher\build-windows\Release\BeamMP-Launcher.exe" --no-download
+
+Rebuild/deploy the v16 RLS overlay to both servers and check that both
+servers' resource pools are byte-identical before testing. Use a backed-up
+disposable profile for the first warm transfer. Do not use an old executable
+if the build fails; inspect the compiler output. The GitHub Actions build is
+an optional alternative, not a dependency of the local workflow.
