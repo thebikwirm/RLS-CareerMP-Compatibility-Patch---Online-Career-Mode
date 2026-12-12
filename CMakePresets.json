@@ -1,0 +1,117 @@
+{
+  "version": 3,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 21,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "windows-dev",
+      "displayName": "CareerMP - Windows development",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/built-studio",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "patch",
+      "displayName": "Build RLS + CareerMP",
+      "configurePreset": "windows-dev",
+      "targets": [
+        "Build_RLS_CareerMP"
+      ]
+    },
+    {
+      "name": "deploy",
+      "displayName": "Build and deploy both servers",
+      "configurePreset": "windows-dev",
+      "targets": [
+        "Deploy_Both_Servers"
+      ]
+    },
+    {
+      "name": "client",
+      "displayName": "Build BeamMP client",
+      "configurePreset": "windows-dev",
+      "targets": [
+        "Build_BeamMP_Client"
+      ]
+    },
+    {
+      "name": "install-client",
+      "displayName": "Install BeamMP client",
+      "configurePreset": "windows-dev",
+      "targets": [
+        "Install_BeamMP_Client"
+      ]
+    },
+    {
+      "name": "launcher",
+      "displayName": "Build BeamMP launcher",
+      "configurePreset": "windows-dev",
+      "targets": [
+        "Build_BeamMP_Launcher"
+      ]
+    },
+    {
+      "name": "update-all",
+      "displayName": "Update everything (close game and servers)",
+      "configurePreset": "windows-dev",
+      "targets": [
+        "Update_All"
+      ]
+    },
+    {
+      "name": "check-resources",
+      "displayName": "Check shared resources",
+      "configurePreset": "windows-dev",
+      "targets": [
+        "Check_Shared_Resources"
+      ]
+    },
+    {
+      "name": "audit",
+      "displayName": "Audit duplicate mods",
+      "configurePreset": "windows-dev",
+      "targets": [
+        "Audit_Duplicate_Mods"
+      ]
+    },
+    {
+      "name": "map-check",
+      "displayName": "Check map metadata",
+      "configurePreset": "windows-dev",
+      "targets": [
+        "Check_Map_Info"
+      ]
+    },
+    {
+      "name": "map-install",
+      "displayName": "Install map metadata",
+      "configurePreset": "windows-dev",
+      "targets": [
+        "Install_Map_Info"
+      ]
+    },
+    {
+      "name": "launch",
+      "displayName": "Launch patched BeamMP",
+      "configurePreset": "windows-dev",
+      "targets": [
+        "Launch_BeamMP"
+      ]
+    },
+    {
+      "name": "test",
+      "displayName": "Run project tests",
+      "configurePreset": "windows-dev",
+      "targets": [
+        "Run_Tests"
+      ]
+    }
+  ]
+}
