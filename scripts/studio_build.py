@@ -149,7 +149,7 @@ CLIENT = Path("D:/beamng stuff/current/mods/multiplayer/BeamMP.zip")
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("action", choices=("build-patches", "deploy", "build-client", "install-client",
-                   "build-launcher", "check-pools", "audit-mods", "check-map-info",
+                   "build-launcher", "check-pools", "sync-map-resources", "audit-mods", "check-map-info",
                    "install-map-info", "update-all", "launch", "test"))
     p.add_argument("--client-zip", type=Path, default=Path(os.environ.get("CAREERMP_CLIENT_ZIP", str(CLIENT))))
     p.add_argument("--map-info", type=Path, default=Path(os.environ.get("CAREERMP_MAP_INFO", str(ROOT / "rls-map-info.json"))))
@@ -168,6 +168,10 @@ def main():
         elif a.action == "check-pools":
             require_stopped(servers=True)
             run("check_shared_resources_040.py", "--west", WEST, "--east", EAST)
+        elif a.action == "sync-map-resources":
+            require_stopped(servers=True, game=True)
+            run("check_shared_resources_040.py", "--west", WEST, "--east", EAST,
+                "--sync-map-resources")
         elif a.action == "audit-mods":
             for name, server in (("west", WEST), ("east", EAST)):
                 run("audit_beammp_duplicate_mods.py", "--server-root", server,
