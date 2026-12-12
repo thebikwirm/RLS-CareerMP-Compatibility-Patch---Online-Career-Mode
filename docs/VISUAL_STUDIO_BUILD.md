@@ -23,6 +23,7 @@ IDE. No batch menu or GitHub Actions workflow is required.
 | launcher | Prepare and compile experimental launcher locally |
 | update-all | Build launcher and client, build/deploy servers, install client |
 | check-resources | Compare both server pools by SHA-256 |
+| sync-map-resources | Copy missing approved map ZIPs to the opposite server and recheck both pools |
 | audit | Write separate West/East duplicate-mod CSV reports |
 | map-check | Check reviewed West Coast metadata |
 | map-install | Install metadata ZIP to West server |
@@ -64,3 +65,7 @@ Check shared resources before attempting warm map transfer.
 The original BAT files remain available. The CMake targets call
 scripts/studio_build.py, which invokes the existing Python builders directly.
 This integration still needs a local Visual Studio build test.
+
+## Shared map preload
+
+The servers can run different maps, but the initial client connection must mount both map packages for verify-only warm travel. With both servers and the game stopped, run `Sync_Shared_Map_Resources` to share missing approved archives (`RLS_compatible_east_coast_usa_v5.4.zip` and `rls_west_coast_info.zip`). This does not change ServerConfig.toml, server save data, or which map is active. It refuses unrelated resource differences or same-name byte mismatches and never overwrites an existing ZIP. No launcher rebuild is needed for this preparation step. The check remains strict because skipping absent map assets could result in a failed destination load.
