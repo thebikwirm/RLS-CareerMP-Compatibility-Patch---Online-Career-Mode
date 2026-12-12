@@ -187,13 +187,34 @@ def patch_resources(source: str) -> str:
 
     if (!SecurityWarning())""")
 
+def patch_worker(source: str) -> str:
+    """Do not allow a detached old ping worker to survive a server handoff."""
+    marker = "// CareerMP040 join old ping worker"
+    if marker in source:
+        return source
+    source = once(source, "    Ping.detach();\n    UDPClientMain(IP, Port);", """    // CareerMP040 join old ping worker
+    UDPClientMain(IP, Port);""")
+    source = once(source, '    Terminate = true;\n    info("Connection Terminated!");\n}\nvoid TCPGameServer',
+        '    Terminate = true;\n    Ping.join();\n    info("Connection Terminated!");\n}\nvoid TCPGameServer')
+    # Closing the listener does not close its accepted proxy socket.
+    # Shut down the latter to wake the reader; its owning worker closes it.
+    source = once(source, '    GSocket = -1;\n}\n\nSOCKET SetupListener()', '''    GSocket = -1;
+    if (CSocket != (SOCKET)-1)
+        shutdown(CSocket, SD_BOTH);
+}
+
+SOCKET SetupListener()''')
+    return once(source, '    if (CSocket != SOCKET_ERROR)\n        KillSocket(CSocket);\n    debug("END OF GAME SERVER");',
+        '    if (CSocket != SOCKET_ERROR)\n        KillSocket(CSocket);\n    CSocket = -1;\n    debug("END OF GAME SERVER");')
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("launcher", type=Path)
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args()
     changes = []
-    for name, transform in (("Core.cpp", patch_core), ("Resources.cpp", patch_resources)):
+    for name, transform in (("Core.cpp", patch_core), ("Resources.cpp", patch_resources), ("GlobalHandler.cpp", patch_worker)):
         path = args.launcher / "src/Network" / name
         original = path.read_text(encoding="utf-8")
         updated = transform(original)
