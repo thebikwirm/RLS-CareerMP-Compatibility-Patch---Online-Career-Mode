@@ -121,7 +121,9 @@ def install_client(client_zip):
 def build_launcher():
     if not (LAUNCHER / "src/Network/Resources.cpp").is_file():
         run("prepare_beammp_perf_test.py", "--launcher-source", "--launcher-dir", LAUNCHER)
-    run("patch_beammp_launcher_local_reuse.py", LAUNCHER, "--apply")
+    resources = LAUNCHER / "src/Network/Resources.cpp"
+    if "// CareerMP040 local session hardlink reuse" not in resources.read_text(encoding="utf-8"):
+        run("patch_beammp_launcher_local_reuse.py", LAUNCHER, "--apply")
     run("patch_beammp_launcher_warm_join.py", LAUNCHER, "--apply")
     run("build_beammp_launcher.py", "--source", LAUNCHER)
 
