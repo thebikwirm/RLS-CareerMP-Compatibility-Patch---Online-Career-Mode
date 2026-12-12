@@ -6,7 +6,7 @@ echo BEAMMP EXPERIMENTAL LOAD PERFORMANCE TEST
 echo ==========================================
 echo.
 echo 1. Prepare and optionally install client performance PRs
-echo 2. Prepare experimental launcher with local reuse and warm join (requires compilation)
+echo 2. Prepare and compile experimental warm-join launcher locally
 echo 3. Install previously built test ZIP
 echo 4. Exit
 choice /C 1234 /N /M "Select [1/2/3/4]: "
@@ -64,7 +64,11 @@ if errorlevel 1 goto fail
 python "%~dp0scripts\patch_beammp_launcher_warm_join.py" "%LAUNCHER_SRC%" --apply
 if errorlevel 1 goto fail
 echo.
-echo Experimental launcher SOURCE prepared. Compile it before testing.
+echo Experimental launcher source prepared. Building locally...
+python "%~dp0scripts\build_beammp_launcher.py" --source "%LAUNCHER_SRC%"
+if errorlevel 1 goto fail
+echo.
+echo Launcher compilation complete.
 echo Warm join requires the compiled launcher, v16 client and rebuilt RLS server ZIPs.
 echo Set BEAMMP_REUSE_LOCAL_MODS=1 in the launch environment to enable it.
 echo Start the compiled launcher with --no-download to preserve the patched Lua client.
