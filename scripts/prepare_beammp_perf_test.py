@@ -1278,13 +1278,14 @@ def with_resources_ready_hook(built: Path) -> Path:
         network = patch_prejoin_map_redirect(network)
         network = patch_intentional_map_travel(network)
         network, source = patch_retained_session_resources(network, source)
+        network, source = patch_warm_map_transfer(network, source)
         vehicle_path = "lua/ge/extensions/MPVehicleGE.lua"
         vehicle = patch_vehicle_paints(archive.read(vehicle_path).decode("utf-8"))
         changes = {manager_path: source.encode("utf-8"), network_path: network.encode("utf-8"),
                    vehicle_path: vehicle.encode("utf-8")}
         if all(archive.read(n) == data for n, data in changes.items()):
             return built
-        target = built.with_name(built.stem + "-map-ready-v15.zip")
+        target = built.with_name(built.stem + "-map-ready-v16.zip")
         # Reuse our previous derived archive only if it is exactly the expected
         # upgrade of this build. Never overwrite an unrelated existing file.
         if target.exists():
@@ -1323,7 +1324,12 @@ def verify_retention_client(path: Path) -> None:
                 b"Process exit: retaining mounted server resources" not in network or
                 b"M.onExit = cleanUpSessionMods" in manager):
             raise RuntimeError(f"v15 resource-retention patch missing from {path}")
-    print(f"PASS: v15 resource retention verified in {path}", flush=True)
+        if (b"CareerMP040 warm map transfer" not in manager or
+                b"CareerMP040 warm map transfer" not in network or
+                b"function M.careerMP040VerifyWarmMods" not in manager or
+                b"function M.careerMP040BeginWarmTravel" not in network):
+            raise RuntimeError(f"v16 warm transfer patch missing from {path}")
+    print(f"PASS: v16 resource retention and warm transfer verified in {path}", flush=True)
 
 
 def install(source: Path, built: Path) -> None:
