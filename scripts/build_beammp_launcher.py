@@ -5,6 +5,8 @@ Does not install or launch the executable, edit game files, or use GitHub Action
 from __future__ import annotations
 
 import argparse
+import json
+import re
 import os
 from pathlib import Path
 import shutil
@@ -12,6 +14,41 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+# Microsoft vcpkg release 2025.10.17, not a moving HEAD.
+VCPKG_BASELINE = "74e6536215718009aae747d86d84b78376bf9e09"
+
+
+def ensure_vcpkg_baseline(source: Path) -> None:
+    """Supply a registry baseline for the generated launcher checkout."""
+    manifest = source / "vcpkg.json"
+    data = json.loads(manifest.read_text(encoding="utf-8-sig"))
+    if not isinstance(data, dict):
+        raise RuntimeError(f"Invalid dependency manifest: {manifest}")
+    config = source / "vcpkg-configuration.json"
+    embedded = data.get("vcpkg-configuration", {})
+    if config.is_file() or (isinstance(embedded, dict) and "default-registry" in embedded):
+        # Respect operator/upstream registry configuration, rather than
+        # silently changing which registry supplies the packages.
+        print(f"Using existing vcpkg registry configuration in {source}", flush=True)
+        return
+    if "builtin-baseline" in data:
+        if not isinstance(data["builtin-baseline"], str) or not re.fullmatch(r"[0-9a-f]{40}", data["builtin-baseline"]):
+            raise RuntimeError(f"Invalid builtin-baseline in {manifest}")
+        print(f"Using existing vcpkg baseline: {data['builtin-baseline']}", flush=True)
+        return
+    data["builtin-baseline"] = VCPKG_BASELINE
+    temporary = manifest.with_suffix(".json.careermp-tmp")
+    # Only the generated launcher manifest changes. Retain the original
+    # dependency list, version constraints and any other manifest fields.
+    try:
+        with temporary.open("x", encoding="utf-8", newline="\n") as stream:
+            json.dump(data, stream, indent=2)
+            stream.write("\n")
+        temporary.replace(manifest)
+    finally:
+        if temporary.exists():
+            temporary.unlink()
+    print(f"Added vcpkg baseline: {VCPKG_BASELINE}", flush=True)
 
 
 def visual_studio():
@@ -79,6 +116,7 @@ def build(source, build_dir, cmake, vcpkg, generator=None):
     ):
         if marker not in (source / "src/Network" / name).read_text(encoding="utf-8"):
             raise RuntimeError(f"Launcher patch missing in {name}. Run Option 2.")
+    ensure_vcpkg_baseline(source)
     toolchain = vcpkg / "scripts/buildsystems/vcpkg.cmake"
     print(f"Source: {source}\nBuild: {build_dir}\nCMake: {cmake}\nvcpkg: {vcpkg}", flush=True)
     args = [cmake, "-S", source, "-B", build_dir,
