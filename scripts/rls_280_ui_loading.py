@@ -279,10 +279,11 @@ def patch_travel_transition(source: str) -> str:
       local net = MPCoreNetwork
       local saves = overhaul_career_saveSystem
       local directory = careerMPEnabler and careerMPEnabler.getMapServers and careerMPEnabler.getMapServers()
-      if not net.careerMP040CanWarmTravel or not net.careerMP040CanWarmTravel()
-          or not net.careerMP040BeginWarmTravel then
-        return "Warm map travel requires the updated BeamMP client and compiled experimental launcher."
+      if not net.careerMP040WarmTravelStatus or not net.careerMP040BeginWarmTravel then
+        return "Warm travel client patch missing: install BeamMP client v17."
       end
+      local ready, reason = net.careerMP040WarmTravelStatus()
+      if not ready then return reason or "Warm launcher is not ready." end
       if not net.careerMP040PrepareTravel or not net.careerMP040CommitTravel or not net.careerMP040CancelTravel then
         return "Update the BeamMP performance client before travelling."
       end
