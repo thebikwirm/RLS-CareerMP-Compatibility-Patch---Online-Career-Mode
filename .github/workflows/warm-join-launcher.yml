@@ -1,0 +1,39 @@
+name: Build experimental warm-join launcher
+on:
+  workflow_dispatch:
+  push:
+    branches: [beamng-0.40-careermp]
+    paths:
+      - scripts/patch_beammp_launcher_warm_join.py
+      - scripts/patch_beammp_launcher_local_reuse.py
+      - .github/workflows/warm-join-launcher.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Clone experimental launcher
+        run: git clone --branch faster-cached-mod-sync --single-branch --recurse-submodules https://github.com/awagoner2019/BeamMP-Launcher.git launcher
+      - name: Prepare patches
+        run: |
+          git -C launcher rev-parse HEAD
+          python scripts/patch_beammp_launcher_local_reuse.py launcher --apply
+          python scripts/patch_beammp_launcher_warm_join.py launcher --apply
+      - name: Configure Windows build
+        shell: pwsh
+        run: |
+          cmake -S launcher -B launcher/build-windows -A x64 "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Compile launcher
+        run: cmake --build launcher/build-windows --config Release --parallel 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CareerMP040-warm-join-launcher
+          path: launcher/build-windows/Release/BeamMP-Launcher.exe
+          if-no-files-found: error
