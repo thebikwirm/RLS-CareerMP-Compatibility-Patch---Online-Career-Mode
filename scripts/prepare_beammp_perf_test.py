@@ -1072,6 +1072,381 @@ end""")
     return network, manager
 
 
+def patch_warm_map_transfer(network: str, manager: str) -> tuple[str, str]:
+    """Experimental same-process transfer; no implicit quit or cold fallback."""
+    marker = "-- CareerMP040 warm map transfer"
+    if marker in network and marker in manager:
+        return network, manager
+
+    def replace(source, old, new):
+        if source.count(old) != 1:
+            raise RuntimeError("Unexpected warm transfer anchor: " + old[:110])
+        return source.replace(old, new, 1)
+
+    network = replace(network, "local processExiting = false", """local processExiting = false
+-- CareerMP040 warm map transfer
+local warmSupported = false
+local warmPhase
+local warmStarted = 0
+local warmRetryAt = 0
+local warmVerified = false
+local warmListVerified = false
+
+function M.careerMP040CanWarmTravel()
+    return warmSupported and not warmPhase and launcherConnected and loggedIn
+end""")
+    network = replace(network, "function M.careerMP040PrepareTravel(map)\n", """function M.careerMP040PrepareTravel(map)
+    if not M.careerMP040CanWarmTravel() then
+        return false, "Warm travel requires the compiled experimental launcher."
+    end
+""")
+    # Begin only after the durable destination checkpoint and RLS stop.
+    network = replace(network, "function M.careerMP040IsTravelExiting() return travelExiting end", """function M.careerMP040IsTravelExiting() return travelExiting end
+
+local function warmFailure(reason)
+    log("E", "CareerMP040", "Warm travel stopped: " .. tostring(reason))
+    warmPhase = "failed"
+    warmVerified, warmListVerified = false, false
+    -- Keep the committed ticket. No automatic cold join or process exit.
+    guihooks.trigger("toastrMsg", {type="error", title="Map transfer stopped",
+        msg=tostring(reason) .. ". Career checkpoint retained. Restart manually to recover."})
+end
+
+function M.careerMP040BeginWarmTravel()
+    if not travelExiting or not travelTicket or not warmSupported or warmPhase then return false end
+    local ok, valid = pcall(function()
+        return isTravelCheckpoint(travelTicket, newestTravelSlot(travelTicket.profile))
+    end)
+    if not ok or not valid then return false end
+    warmPhase = "stopping"
+    warmStarted = os.time()
+    log("I", "CareerMP040", "Warm transfer requested: " .. travelTicket.map)
+    return true
+end
+
+local function handleWarmReply(data)
+    if data == "supported:1" then warmSupported = true; return end
+    if warmPhase ~= "joining" then return end
+    if data == "busy" then
+        warmPhase = "menu"
+        warmRetryAt = os.time() + 1
+        currentServer = nil
+        status = ""
+    elseif data == "verified" then
+        warmVerified = true
+        log("I", "CareerMP040", "Launcher verified retained resource pool")
+    elseif data:sub(1,6) == "error:" then
+        warmFailure(data:sub(7))
+    end
+end""")
+    # Guarded leave path bypasses only the travel-ticket guard, not normal
+    # session teardown; game mode has already stopped.
+    matches = list(re.finditer(r'(?m)^    if travelExiting or travelTicket then return end
+    """Upgrade existing experimental builds without reapplying upstream PRs."""
+    import os
+    manager_path = "lua/ge/extensions/MPModManager.lua"
+    marker = 'extensions.hook("onCareerMP040ResourcesReady")'
+    anchor = "        MPCoreNetwork.requestMap()"
+    if not built.is_file():
+        raise RuntimeError("Build the performance test ZIP before installing.")
+    with zipfile.ZipFile(built) as archive:
+        if archive.testzip() is not None:
+            raise RuntimeError("Test ZIP failed CRC verification.")
+        source = archive.read(manager_path).decode("utf-8")
+        network_path = "lua/ge/extensions/MPCoreNetwork.lua"
+        network = patch_map_readiness(archive.read(network_path).decode("utf-8"))
+        if ("stopDeferringModManagerState()" not in source or
+                "alreadyLoaded" not in source or source.count(anchor) != 1):
+            raise RuntimeError("Unexpected performance client layout; refusing hook injection.")
+        if marker not in source:
+            source = source.replace(anchor, '''        -- CareerMP040: all mod activation/deactivation is complete.
+        local ok, err = pcall(function()
+            extensions.hook("onCareerMP040ResourcesReady")
+        end)
+        if not ok then log('E', 'CareerMP040', 'Resources-ready hook failed: '..tostring(err)) end
+''' + anchor, 1)
+        source = patch_final_mod_check(source)
+        network, source = patch_safe_leave(network, source)
+        network = patch_map_redirect(network)
+        network = patch_prejoin_map_redirect(network)
+        network = patch_intentional_map_travel(network)
+        network, source = patch_retained_session_resources(network, source)
+        network, source = patch_warm_map_transfer(network, source)
+        vehicle_path = "lua/ge/extensions/MPVehicleGE.lua"
+        vehicle = patch_vehicle_paints(archive.read(vehicle_path).decode("utf-8"))
+        changes = {manager_path: source.encode("utf-8"), network_path: network.encode("utf-8"),
+                   vehicle_path: vehicle.encode("utf-8")}
+        if all(archive.read(n) == data for n, data in changes.items()):
+            return built
+        target = built.with_name(built.stem + "-map-ready-v16.zip")
+        # Reuse our previous derived archive only if it is exactly the expected
+        # upgrade of this build. Never overwrite an unrelated existing file.
+        if target.exists():
+            with zipfile.ZipFile(target) as previous:
+                if (previous.namelist() == archive.namelist() and
+                    previous.testzip() is None and
+                    all(previous.read(n) == changes.get(n, archive.read(n)) for n in archive.namelist())):
+                    return target
+            raise RuntimeError(f"Stale derived archive: {target}. Move it aside before installing.")
+        fd, temp_name = tempfile.mkstemp(prefix=".resources-ready-", suffix=".tmp", dir=built.parent)
+        os.close(fd)
+        temporary = Path(temp_name)
+        try:
+            with zipfile.ZipFile(temporary, "w") as output:
+                for entry in archive.infolist():
+                    output.writestr(entry, changes.get(entry.filename, archive.read(entry)))
+            with zipfile.ZipFile(temporary) as check:
+                if check.testzip() is not None or any(check.read(n) != data for n, data in changes.items()):
+                    raise RuntimeError("Resources-ready ZIP verification failed.")
+            # Exclusive creation: do not overwrite an existing derived archive.
+            import shutil
+            with target.open("xb") as out, temporary.open("rb") as inp:
+                shutil.copyfileobj(inp, out)
+        finally:
+            temporary.unlink(missing_ok=True)
+    print(f"Prepared resource-ready client: {target}")
+    return target
+
+def verify_retention_client(path: Path) -> None:
+    """Check the actual archive, not just the derived filename or build version."""
+    with zipfile.ZipFile(path) as archive:
+        manager = archive.read("lua/ge/extensions/MPModManager.lua")
+        network = archive.read("lua/ge/extensions/MPCoreNetwork.lua")
+        if (b"Shutdown: skipping multiplayer ZIP deletion" not in manager or
+                b"Startup: launcher owns cold resource cleanup" not in manager or
+                b"Process exit: retaining mounted server resources" not in network or
+                b"M.onExit = cleanUpSessionMods" in manager):
+            raise RuntimeError(f"v15 resource-retention patch missing from {path}")
+    print(f"PASS: v15 resource retention verified in {path}", flush=True)
+
+
+def install(source: Path, built: Path) -> None:
+    """Install an already-built test ZIP, backing up the exact current client."""
+    import hashlib
+    import os
+    import shutil
+    import csv
+
+    source = resolve_client_zip(source).resolve()
+    built = built.resolve()
+    if source == built or not built.is_file():
+        raise RuntimeError("The separate built test ZIP must exist before installation.")
+    if any(p.name.lower() == "mods" for p in built.parents):
+        raise RuntimeError("Keep the build and backups outside the game's mods folder.")
+    if os.name == "nt":
+        rows = subprocess.check_output(["tasklist", "/FO", "CSV", "/NH"],
+                                       text=True, errors="replace")
+        if any(row and row[0].lower().startswith(("beamng", "beammp")) and
+               row[0].lower().endswith(".exe") for row in csv.reader(rows.splitlines())):
+            raise RuntimeError("Close BeamNG and BeamMP Launcher before installing.")
+
+    def digest(path: Path) -> str:
+        with path.open("rb") as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest()
+
+    built = with_resources_ready_hook(built)
+    verify_retention_client(built)
+    print(f"Installing into: {source}", flush=True)
+    before = digest(source)
+    expected = digest(built)
+    if before == expected:
+        verify_retention_client(source)
+        print(f"Already installed: {source}")
+        seed_local_map_directory(source)
+        return
+    with zipfile.ZipFile(source) as stock, zipfile.ZipFile(built) as test:
+        if test.testzip() is not None:
+            raise RuntimeError("Built ZIP failed CRC verification.")
+        names = set(stock.namelist())
+        if (names != set(test.namelist()) or
+                len(names) != len(stock.namelist()) or
+                len(names) != len(test.namelist()) or not FILES <= names):
+            raise RuntimeError("Client archive entries differ from the build; rebuild against this client.")
+        for name in names - FILES - {"lua/ge/extensions/MPVehicleGE.lua"}:
+            if stock.read(name) != test.read(name):
+                raise RuntimeError(f"Stock version differs at {name}; rebuild before installation.")
+        vehicle_path = "lua/ge/extensions/MPVehicleGE.lua"
+        expected_vehicle = patch_vehicle_paints(stock.read(vehicle_path).decode("utf-8")).encode("utf-8")
+        if test.read(vehicle_path) != expected_vehicle:
+            raise RuntimeError("Installed MPVehicleGE version differs from the reviewed paint patch; rebuild against this client.")
+        manager = test.read("lua/ge/extensions/MPModManager.lua")
+        network = test.read("lua/ge/extensions/MPCoreNetwork.lua")
+        if (b"alreadyLoaded" not in manager or
+                b"startDeferringModManagerState" not in manager or
+                b"updateUiTimer >= 0.016" not in network):
+            raise RuntimeError("Test ZIP lacks the expected upstream performance changes.")
+    backup_root = built.parent / "backups"
+    backup_root.mkdir(parents=True, exist_ok=True)
+    backup = Path(tempfile.mkdtemp(prefix="stock-", dir=backup_root)) / source.name
+    shutil.copy2(source, backup)
+    if digest(backup) != before:
+        raise RuntimeError("Backup verification failed; installed client unchanged.")
+    print(f"Verified backup: {backup}", flush=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".beammp-perf-", suffix=".tmp", dir=source.parent)
+    os.close(fd)
+    tmp = Path(tmp_name)
+    try:
+        shutil.copyfile(built, tmp)
+        if digest(tmp) != expected or digest(source) != before:
+            raise RuntimeError("Archive changed during staging; installation cancelled.")
+        os.replace(tmp, source)
+        if digest(source) != expected:
+            raise RuntimeError(f"Installed file verification failed. Restore from {backup}")
+    finally:
+        tmp.unlink(missing_ok=True)
+    verify_retention_client(source)
+    seed_local_map_directory(source)
+    print(f"Installed verified test ZIP: {source}")
+    print(f"SHA-256: {expected}")
+    print("To restore, close BeamNG and copy the backup over the installed ZIP.")
+    print("Launch BeamMP with --no-download to retain the modified client.")
+
+def launcher_source(out: Path) -> None:
+    if out.exists():
+        raise RuntimeError("Launcher checkout already exists; not overwriting.")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.check_call(["git", "clone", "--branch", "faster-cached-mod-sync",
+                           "--single-branch", "--recurse-submodules", LAUNCHER, str(out)])
+    sha = git(out, "rev-parse", "HEAD").decode().strip()
+    print(f"Launcher source: {out.resolve()}")
+    print(f"Launcher revision: {sha}")
+    print("Source only: review and compile separately before using it.")
+
+def main() -> None:
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--client-zip", type=Path,
+                   default=Path(r"D:\beamng stuff\current\mods"),
+                   help="BeamMP client ZIP or folder to search recursively")
+    p.add_argument("--output", type=Path,
+                   default=Path("built-beammp-perf/BeamMP.zip"))
+    p.add_argument("--launcher-source", action="store_true",
+                   help="Clone the optional upstream launcher experiment instead")
+    p.add_argument("--launcher-dir", type=Path,
+                   default=Path("built-beammp-perf/BeamMP-Launcher"))
+    p.add_argument("--install-existing", action="store_true",
+                   help="Back up and install an existing verified test ZIP")
+    a = p.parse_args()
+    if a.launcher_source:
+        launcher_source(a.launcher_dir)
+    else:
+        try:
+            if a.install_existing:
+                install(a.client_zip, a.output)
+            else:
+                prepare(a.client_zip, a.output)
+        except (RuntimeError, OSError, zipfile.BadZipFile) as exc:
+            p.exit(1, f"ERROR: {exc}\n")
+
+if __name__ == "__main__":
+    main()
+, network))
+    if len(matches) < 3:
+        raise RuntimeError("Unexpected travel guard count")
+    declaration = re.search(r"(?m)^(?:local[ \t]+function[ \t]+leaveServer|leaveServer[ \t]*=[ \t]*function)[^\n]*", network)
+    if not declaration:
+        raise RuntimeError("Missing warm leave declaration")
+    pos = network.index("    if travelExiting or travelTicket then return end", declaration.end())
+    network = network[:pos] + network[pos:].replace("    if travelExiting or travelTicket then return end",
+        '    if (travelExiting or travelTicket) and warmPhase ~= "leaving" then return end', 1)
+    network = replace(network, 'log("I", "CareerMP040", "Game mode ended; retaining server resources at main menu")',
+        '''log("I", "CareerMP040", "Game mode ended; retaining server resources at main menu")
+        if warmPhase == "leaving" then warmPhase = "menu" end''')
+    # Wait for the actual game-mode exit callback AND absence of MissionGroup.
+    anchor = "    tryRestartTravel()"
+    network = replace(network, anchor, anchor + """
+    if warmPhase == "stopping" then
+        local mode, career = overhaul_shell_gameMode, overhaul_career_career
+        if mode and mode.isActive and mode.isActive() then
+            local ok, result, reason = pcall(mode.stop)
+            if not ok or (result == false and reason ~= "save_pending") then
+                warmFailure("Career mode stop failed: " .. tostring(ok and reason or result))
+            end
+        elseif not career or not career.isActive or not career.isActive() then
+            warmPhase = "leaving"
+            careerLeavePhase = "ready"
+            M.leaveServer(true)
+        end
+    elseif warmPhase == "menu" and launcherConnected and loggedIn
+        and not isMpSession and not isGoingMpSession and not missionGroupPresent()
+        and (not getMissionFilename() or getMissionFilename() == "")
+        and os.time() >= warmRetryAt then
+        local r = travelTicket
+        if not r then warmFailure("Missing committed ticket"); return end
+        careerRedirect = r
+        setCurrentServer(r.address, r.port, r.name, false)
+        warmPhase = "joining"
+        warmVerified, warmListVerified = false, false
+        status = "waitingForResources"
+        send("H" .. r.address .. ":" .. tostring(r.port))
+        log("I", "CareerMP040", "Warm connecting to " .. r.map)
+    end
+    if warmPhase and warmPhase ~= "failed" and warmPhase ~= "arriving"
+        and os.time() - warmStarted > 180 then
+        warmFailure("Warm connection timed out")
+    end""")
+    # Insert reply dispatch using the actual upstream packet table.
+    network = replace(network, "local HandleNetwork = {", """local HandleNetwork = {
+    ['H'] = function(params) handleWarmReply(params) end,""")
+    network = replace(network, "onLauncherConnected = function()", """onLauncherConnected = function()
+    warmSupported = false
+    send("Hprobe")""")
+    # L list follows Hverified in the same ordered launcher TCP stream.
+    network = replace(network, "setMods(params) status = \"LoadingResources\" end,",
+        """if warmPhase == "joining" then
+        if not warmVerified then warmFailure("Unverified resource list"); return end
+        local ok, reason = MPModManager.careerMP040VerifyWarmMods(params)
+        if not ok then warmFailure(reason); send("QS"); return end
+        warmListVerified = true
+        isMpSession, isGoingMpSession = true, true
+        status = "LoadingResources"
+    elseif not warmPhase then setMods(params); status = "LoadingResources" end end,""")
+    # The original handleU branch still waits for Uldone / server map ready.
+    network = replace(network, "MPModManager.loadServerMods()", """if warmPhase == "joining" then
+                if not warmVerified or not warmListVerified then warmFailure("Warm resource verification incomplete"); return end
+                warmPhase = "arriving"
+                travelExiting = false
+                log("I", "CareerMP040", "Warm resource reconciliation skipped; requesting destination map")
+                M.requestMap()
+            elseif not warmPhase then
+                MPModManager.loadServerMods()
+            end""")
+    network = replace(network, 'log("I", "CareerMP040", "Restart travel arrived on " .. r.map)',
+        '''log("I", "CareerMP040", "Travel arrived on " .. r.map)
+            warmPhase = nil
+            warmVerified, warmListVerified = false, false
+            travelExiting = false''')
+    # Do not permit cold join or accidental old-session reconnection mid-handoff.
+    network = replace(network, "if processExiting then return end\n    if not isMpSession",
+        "if processExiting or warmPhase then return end\n    if not isMpSession")
+    manager = replace(manager, "M.loadServerMods = loadServerMods", """-- CareerMP040 warm map transfer
+function M.careerMP040VerifyWarmMods(names)
+    local required = {}
+    for file in names:gmatch("([^;]+)") do
+        local id = "multiplayer" .. file:lower():gsub("%.zip$", "")
+        if required[id] then return false, "Duplicate server mod: " .. id end
+        required[id] = true
+    end
+    local mods = getModList()
+    for id in pairs(required) do
+        local mod = mods[id]
+        if not mod or mod.active ~= true or mod.dirname ~= "/mods/multiplayer/" then
+            return false, "Required mod is not mounted: " .. id
+        end
+    end
+    for id, mod in pairs(mods) do
+        if mod.active and mod.dirname == "/mods/multiplayer/"
+            and id ~= "multiplayerbeammp" and not required[id] then
+            return false, "Unexpected active mod: " .. id
+        end
+    end
+    setServerMods(names)
+    stopDeferringModManagerState()
+    return true
+end
+M.loadServerMods = loadServerMods""")
+    return network, manager
+
+
 def with_resources_ready_hook(built: Path) -> Path:
     """Upgrade existing experimental builds without reapplying upstream PRs."""
     import os
