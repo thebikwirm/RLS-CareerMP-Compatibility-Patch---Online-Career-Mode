@@ -65,7 +65,7 @@ python "%~dp0scripts\patch_beammp_launcher_warm_join.py" "%LAUNCHER_SRC%" --appl
 if errorlevel 1 goto fail
 echo.
 echo Experimental launcher SOURCE prepared. Compile it before testing.
-echo Warm join is not enabled in the Lua client yet.
+echo Warm join requires the compiled launcher, v16 client and rebuilt RLS server ZIPs.
 echo Set BEAMMP_REUSE_LOCAL_MODS=1 in the launch environment to enable it.
 echo Start the compiled launcher with --no-download to preserve the patched Lua client.
 echo Close BeamNG before editing or updating local mods.
