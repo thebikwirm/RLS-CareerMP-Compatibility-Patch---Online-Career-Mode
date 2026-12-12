@@ -1086,14 +1086,26 @@ def patch_warm_map_transfer(network: str, manager: str) -> tuple[str, str]:
     network = replace(network, "local processExiting = false", """local processExiting = false
 -- CareerMP040 warm map transfer
 local warmSupported = false
+local warmProbeAt = 0
+local warmProbeCount = 0
 local warmPhase
 local warmStarted = 0
 local warmRetryAt = 0
 local warmVerified = false
 local warmListVerified = false
 
+function M.careerMP040WarmTravelStatus()
+    if not launcherConnected then return false, "Launcher connection is not ready." end
+    if not loggedIn then return false, "BeamMP login is not ready." end
+    if warmPhase then return false, "A previous warm transfer is " .. warmPhase .. "." end
+    if not warmSupported then
+        return false, "Launcher has not acknowledged Hprobe (attempts: " .. tostring(warmProbeCount) .. ")."
+    end
+    return true, "Warm launcher ready."
+end
 function M.careerMP040CanWarmTravel()
-    return warmSupported and not warmPhase and launcherConnected and loggedIn
+    local ready = M.careerMP040WarmTravelStatus()
+    return ready
 end""")
     network = replace(network, "function M.careerMP040PrepareTravel(map)\n", """function M.careerMP040PrepareTravel(map)
     if not M.careerMP040CanWarmTravel() then
@@ -1125,7 +1137,13 @@ function M.careerMP040BeginWarmTravel()
 end
 
 local function handleWarmReply(data)
-    if data == "supported:1" then warmSupported = true; return end
+    if data == "supported:1" then
+        if not warmSupported then
+            log("I", "CareerMP040", "Warm launcher capability confirmed (Hsupported:1)")
+        end
+        warmSupported = true
+        return
+    end
     if warmPhase ~= "joining" then return end
     if data == "busy" then
         warmPhase = "menu"
@@ -1156,6 +1174,18 @@ end""")
     # Wait for the actual game-mode exit callback AND absence of MissionGroup.
     anchor = "    tryRestartTravel()"
     network = replace(network, anchor, anchor + """
+    if not launcherConnected then
+        warmSupported = false
+        warmProbeAt = 0
+        warmProbeCount = 0
+    elseif loggedIn and not warmSupported and not warmPhase and os.time() >= warmProbeAt then
+        warmProbeAt = os.time() + 5
+        warmProbeCount = warmProbeCount + 1
+        if warmProbeCount <= 3 or warmProbeCount % 12 == 0 then
+            log("I", "CareerMP040", "Probing warm launcher capability; attempt " .. tostring(warmProbeCount))
+        end
+        send("Hprobe")
+    end
     if warmPhase == "stopping" then
         local mode, career = overhaul_shell_gameMode, overhaul_career_career
         if mode and mode.isActive and mode.isActive() then
@@ -1190,7 +1220,8 @@ end""")
     ['H'] = function(params) handleWarmReply(params) end,""")
     network = replace(network, "onLauncherConnected = function()", """onLauncherConnected = function()
     warmSupported = false
-    send("Hprobe")""")
+    warmProbeAt = 0
+    warmProbeCount = 0""")
     # L list follows Hverified in the same ordered launcher TCP stream.
     network = replace(network, "setMods(params) status = \"LoadingResources\" end,",
         """if warmPhase == "joining" then
@@ -1285,7 +1316,7 @@ def with_resources_ready_hook(built: Path) -> Path:
                    vehicle_path: vehicle.encode("utf-8")}
         if all(archive.read(n) == data for n, data in changes.items()):
             return built
-        target = built.with_name(built.stem + "-map-ready-v16.zip")
+        target = built.with_name(built.stem + "-map-ready-v17.zip")
         # Reuse our previous derived archive only if it is exactly the expected
         # upgrade of this build. Never overwrite an unrelated existing file.
         if target.exists():
@@ -1327,9 +1358,10 @@ def verify_retention_client(path: Path) -> None:
         if (b"CareerMP040 warm map transfer" not in manager or
                 b"CareerMP040 warm map transfer" not in network or
                 b"function M.careerMP040VerifyWarmMods" not in manager or
-                b"function M.careerMP040BeginWarmTravel" not in network):
-            raise RuntimeError(f"v16 warm transfer patch missing from {path}")
-    print(f"PASS: v16 resource retention and warm transfer verified in {path}", flush=True)
+                b"function M.careerMP040BeginWarmTravel" not in network or
+                b"function M.careerMP040WarmTravelStatus" not in network):
+            raise RuntimeError(f"v17 warm transfer capability patch missing from {path}")
+    print(f"PASS: v17 resource retention and warm transfer verified in {path}", flush=True)
 
 
 def install(source: Path, built: Path) -> None:
