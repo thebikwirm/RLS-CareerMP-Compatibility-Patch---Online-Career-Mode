@@ -51,8 +51,24 @@ void StartSync(const std::string& Data) {
         careerMP040ServerWorker.store(false);
         throw;
     }''')
-    return once(source, "    case 'C':\n        StartSync(Data);",
-        "    case 'H': // Explicit verify-only warm map handoff\n    case 'C':\n        StartSync(Data);")
+    return once(source, "    case 'C':\n        StartSync(Data);", r'''    case 'H': // Explicit verify-only warm map handoff
+        if (Data == "Hprobe") {
+            CoreSend("Hsupported:1");
+        } else {
+            // Do not let malformed custom requests reach stock stoi/DNS.
+            static const std::regex endpoint(R"(^H[A-Za-z0-9.-]{1,253}:[0-9]{1,5}$)");
+            if (!std::regex_match(Data, endpoint) ||
+                std::stoi(Data.substr(Data.find(':') + 1)) < 1 ||
+                std::stoi(Data.substr(Data.find(':') + 1)) > 65535) {
+                CoreSend("Herror:Invalid destination endpoint");
+            } else {
+                StartSync(Data);
+            }
+        }
+        Data.clear();
+        break;
+    case 'C':
+        StartSync(Data);''')
 
 VERIFY = r'''// CareerMP040 verify-only map transfer
 extern std::atomic<bool> careerMP040WarmJoin;
@@ -145,6 +161,20 @@ def patch_resources(source: str) -> str:
         CareerMP040WarmSync(Sock, ModInfos);
         return;
     }""")
+    # Stock parser may return a partial result after a malformed entry.
+    # Warm requests must parse the entire manifest before authorizing reuse.
+    source = once(source, '    debug("Mod info: " + Ret);', '''    debug("Mod info: " + Ret);
+    if (careerMP040WarmJoin.load()) {
+        const auto json = nlohmann::json::parse(Ret, nullptr, false);
+        const auto parsed = ModInfo::ParseModInfosFromPacket(Ret);
+        if (Terminate || !json.is_array() || !parsed.has_value() ||
+            !parsed->first || parsed->second.size() != json.size()) {
+            CareerMP040RejectWarm("Destination manifest missing or malformed");
+            return;
+        }
+        CareerMP040WarmSync(Sock, parsed->second);
+        return;
+    }''')
     # Legacy server replies cannot prove the hashes. Never fall through to
     # the copy/download path on a warm request.
     return once(source, "    if (Ret.empty())\n        return;\n\n    if (!SecurityWarning())",
