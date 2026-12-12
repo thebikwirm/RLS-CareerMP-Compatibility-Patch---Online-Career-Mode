@@ -271,7 +271,7 @@ M.onUiReady = publishStagingData""", "travel failure panel recovery")
     return source
 
 def patch_travel_transition(source: str) -> str:
-    """Reuse native staged travel and save lifecycle; replace local level load with process exit."""
+    """Reuse native staged travel and save lifecycle; request a same-process server handoff."""
     if "-- CareerMP040 restart-based server travel" in source:
         return source
     source = replace_once(source, """    local compatibleMaps = overhaul_world_maps.getCompatibleMaps() or nil""", """    -- CareerMP040 restart-based server travel
@@ -279,6 +279,10 @@ def patch_travel_transition(source: str) -> str:
       local net = MPCoreNetwork
       local saves = overhaul_career_saveSystem
       local directory = careerMPEnabler and careerMPEnabler.getMapServers and careerMPEnabler.getMapServers()
+      if not net.careerMP040CanWarmTravel or not net.careerMP040CanWarmTravel()
+          or not net.careerMP040BeginWarmTravel then
+        return "Warm map travel requires the updated BeamMP client and compiled experimental launcher."
+      end
       if not net.careerMP040PrepareTravel or not net.careerMP040CommitTravel or not net.careerMP040CancelTravel then
         return "Update the BeamMP performance client before travelling."
       end
@@ -300,7 +304,7 @@ def patch_travel_transition(source: str) -> str:
       if not ok or accepted ~= true then
         return false, tostring(ok and reason or accepted)
       end
-      guihooks.trigger("toastrMsg", {type="info", title="Server travel", msg="Saving the staged vehicles and career. BeamNG will close after the checkpoint; launch BeamMP again to arrive."})
+      guihooks.trigger("toastrMsg", {type="info", title="Server travel", msg="Saving the staged vehicles and career, then transferring to the destination server."})
     end
     session.levelSwitchSequence = session.levelSwitchSequence + 1
     session.levelSwitch = {
@@ -346,7 +350,7 @@ def patch_travel_transition(source: str) -> str:
     source = replace_once(source, """      if overhaul_career_saveSystem.isSavePending() then return end
       session.levelSwitch.phase = "loadingLevel" """.rstrip(), """      if overhaul_career_saveSystem.isSavePending() then return end
       if session.levelSwitch.serverHandoff then
-        -- Never call startFreeroam or BeamMP.leaveServer for server travel.
+        -- The network handoff owns the controlled leave and destination join.
         -- The native save has completed; verify its durable destination
         -- and vehicle manifest before stopping the career.
         local net = MPCoreNetwork
@@ -370,13 +374,11 @@ def patch_travel_transition(source: str) -> str:
             guihooks.trigger("toastrMsg", {type="error", title="Travel verification failed", msg="The source career was stopped. Close BeamNG and inspect the log before continuing."})
             return
           end
-          log("I", "CareerMP040", "Travel checkpoint verified; exiting without hot mod cleanup")
-          -- The normal process exit closes the launcher connection. No
-          -- level change or mod-manager cleanup is requested here.
-          local exited, exitError = pcall(quit)
-          if not exited then
-            log("E", "CareerMP040", "Game exit failed: " .. tostring(exitError))
-            guihooks.trigger("toastrMsg", {type="warning", title="Travel saved", msg="Close BeamNG and relaunch BeamMP to continue."})
+          log("I", "CareerMP040", "Travel checkpoint verified; requesting same-process map transfer")
+          local started, accepted = pcall(net.careerMP040BeginWarmTravel)
+          if not started or accepted ~= true then
+            log("E", "CareerMP040", "Warm handoff refused: " .. tostring(accepted))
+            guihooks.trigger("toastrMsg", {type="error", title="Map transfer stopped", msg="Your travel checkpoint is saved. No automatic shutdown. Restart manually to recover."})
           end
         end)
         return
