@@ -146,3 +146,33 @@ Look for "Process exit: retaining mounted server resources" and
 Server returning to main menu without "Deleting all multiplayer mods"
 or a forced Lua reload, then quit. The first target is a clean native
 shutdown, not yet seamless travel. Neither exit nor leave is runtime-tested.
+
+
+## Warm map transfer: launcher protocol groundwork
+
+Run `python scripts/check_shared_resources_040.py` with both servers
+stopped. It compares ZIP filenames, sizes and SHA-256 hashes in the West
+and East Resources/Client folders; it does not copy or delete files.
+Both servers must supply the same complete pool, including both map
+expansions if needed. Differences must be reconciled by the operator.
+
+Performance test BAT option 2 now prepares the launcher with the
+verify-only protocol in addition to local archive reuse. The launcher
+must be compiled separately. The protocol adds Hprobe / Hsupported:1
+capability negotiation and H<address>:<port> for a warm request. It
+checks the full authenticated destination JSON resource manifest
+against the retained on-disk archives; mismatch, unsupported legacy
+format and malformed manifests fail closed. Matching resources are not
+downloaded, copied, renamed or linked. Hverified precedes the ordinary
+L mod list and Done acknowledgement. The worker guard refuses new
+connection requests until TCPGameServer returns.
+
+This is deliberately not activated in v15 Lua. Remaining requirements:
+stop old proxy and detached ping workers reliably; validate actual
+mounted/active resources on the Lua side; handle capability, busy,
+error and timeout responses; bypass loadServerMods only after both
+checks pass; wait until the source map and career have stopped; use
+the existing committed travel ticket and arrival acknowledgement for
+same-process reconnect; keep restart recovery on failure. Test native
+shutdown first. No launcher compilation or runtime validation has yet
+been performed.
