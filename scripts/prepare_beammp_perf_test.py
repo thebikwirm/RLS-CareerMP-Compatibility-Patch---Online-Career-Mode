@@ -1217,7 +1217,10 @@ def verify_retention_client(path: Path) -> None:
                 b"Process exit: retaining mounted server resources" not in network or
                 b"M.onExit = cleanUpSessionMods" in manager):
             raise RuntimeError(f"v15 resource-retention patch missing from {path}")
-    print(f"PASS: v15 resource retention verified in {path}", flush=True)
+        if (b"CareerMP040 warm map transfer" not in manager or
+                b"CareerMP040 warm map transfer" not in network):
+            raise RuntimeError(f"v16 warm transfer patch missing from {path}")
+    print(f"PASS: v16 resource retention and warm transfer verified in {path}", flush=True)
 
 
 def install(source: Path, built: Path) -> None:
@@ -1368,7 +1371,6 @@ if __name__ == "__main__":
         end
     elseif warmPhase == "menu" and launcherConnected and loggedIn
         and not isMpSession and not isGoingMpSession and not missionGroupPresent()
-        and (not getMissionFilename() or getMissionFilename() == "")
         and os.time() >= warmRetryAt then
         local r = travelTicket
         if not r then warmFailure("Missing committed ticket"); return end
