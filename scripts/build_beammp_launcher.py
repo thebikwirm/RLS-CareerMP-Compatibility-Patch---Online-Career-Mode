@@ -5,6 +5,7 @@ Does not install or launch the executable, edit game files, or use GitHub Action
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import os
@@ -101,6 +102,26 @@ def run(args, cwd):
     subprocess.run(args, cwd=cwd, check=True)
 
 
+def dependency_root(build_dir: Path) -> Path:
+    """Keep dependency scratch/install paths short, separate per build."""
+    base = Path(os.environ.get("CAREERMP_VCPKG_CACHE") or
+                Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "cmp-vcpkg")
+    key = hashlib.sha256(str(build_dir.resolve()).casefold().encode("utf-8")).hexdigest()[:12]
+    root = (base / key).resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def show_dependency_failure(root: Path) -> None:
+    """Expose the port's detailed configure/build output in Visual Studio."""
+    logs = [p for p in (root / "blds").glob("*/*.log")
+            if p.name.endswith(("-out.log", "-err.log"))]
+    logs.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    for path in logs[:4]:
+        print(f"\n--- {path} (last 60 lines) ---", flush=True)
+        print("\n".join(path.read_text(encoding="utf-8", errors="replace").splitlines()[-60:]), flush=True)
+
+
 def build(source, build_dir, cmake, vcpkg, generator=None):
     source = source.resolve()
     build_dir = build_dir.resolve()
@@ -118,10 +139,19 @@ def build(source, build_dir, cmake, vcpkg, generator=None):
             raise RuntimeError(f"Launcher patch missing in {name}. Run Option 2.")
     ensure_vcpkg_baseline(source)
     toolchain = vcpkg / "scripts/buildsystems/vcpkg.cmake"
+    deps = dependency_root(build_dir)
+    install_dir = deps / "installed"
+    install_options = ";".join((
+        f"--x-buildtrees-root={ (deps / 'blds').as_posix() }",
+        f"--x-packages-root={ (deps / 'pkgs').as_posix() }",
+    ))
+    print(f"Short vcpkg dependency directory: {deps}", flush=True)
     print(f"Source: {source}\nBuild: {build_dir}\nCMake: {cmake}\nvcpkg: {vcpkg}", flush=True)
     args = [cmake, "-S", source, "-B", build_dir,
             f"-DCMAKE_TOOLCHAIN_FILE={toolchain.as_posix()}",
             "-DVCPKG_TARGET_TRIPLET=x64-windows-static",
+            f"-DVCPKG_INSTALLED_DIR:PATH={install_dir.as_posix()}",
+            f"-DVCPKG_INSTALL_OPTIONS={install_options}",
             "-DCMAKE_BUILD_TYPE=Release"]
     if generator:
         args.extend(["-G", generator])
@@ -129,7 +159,14 @@ def build(source, build_dir, cmake, vcpkg, generator=None):
     # Ninja/other explicitly selected generators use the developer environment.
     if not generator or generator.startswith("Visual Studio"):
         args.extend(["-A", "x64"])
-    run(args, source)
+    try:
+        run(args, source)
+    except subprocess.CalledProcessError:
+        try:
+            show_dependency_failure(deps)
+        except OSError as exc:
+            print(f"Could not read dependency logs: {exc}", flush=True)
+        raise
     run([cmake, "--build", build_dir, "--config", "Release", "--parallel"], source)
     exe = build_dir / "Release/BeamMP-Launcher.exe"
     if not exe.is_file():
