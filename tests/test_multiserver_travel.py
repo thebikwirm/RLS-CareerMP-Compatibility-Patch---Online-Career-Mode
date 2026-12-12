@@ -1,4 +1,4 @@
-"""Source-contract regression checks for the restart-based map handoff.
+"""Source-contract regression checks for the committed map handoff.
 
 The slim reference is 2.8.0; passing this does not validate the 2.8.1 game.
 """
@@ -24,7 +24,9 @@ class TravelContracts(unittest.TestCase):
         self.assertIn('request("career:levelSwitch", nil, {force = true, manual = true})', transitions)
         self.assertIn('if overhaul_career_saveSystem.isSavePending() then return end', transitions)
         self.assertIn('pcall(net.careerMP040CommitTravel', transitions)
-        self.assertIn('pcall(quit)', transitions)
+        self.assertIn('pcall(net.careerMP040BeginWarmTravel)', transitions)
+        self.assertNotIn('pcall(quit)', transitions)
+        self.assertIn('careerMP040CanWarmTravel()', transitions)
         # The multiplayer checkpoint must not register a generic exit callback.
         self.assertIn('else\n        overhaul_career_saveSystem.flushSaveForExit', transitions)
         self.assertEqual(panel, patch_travel_panel(panel))
